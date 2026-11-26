@@ -9,6 +9,14 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>NowPlaying</AssemblyName>
     <RootNamespace>NowPlaying</RootNamespace>
+    <Product>Now Playing</Product>
+    <AssemblyTitle>Now Playing</AssemblyTitle>
+    <Description>Spotify now-playing tray app for Windows</Description>
+    <Company>hwfo</Company>
+    <Copyright>Copyright © 2026 hwfo</Copyright>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>1.0.0</InformationalVersion>
     <ApplicationManifest>src\app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\icon.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

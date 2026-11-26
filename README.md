@@ -79,11 +79,15 @@ The installer is per-user (no administrator rights), installs to `%LOCALAPPDATA%
 
 Windows SmartScreen will warn that the installer is from an **unknown publisher** because it is not code-signed. Click **Run anyway** until the signed build is available.
 
-## Code signing
+## Code signing policy
 
-The project is prepared for [SignPath Foundation](https://signpath.org/) open-source code signing. The full setup, artifact-configuration examples, GitHub environment/secrets, and signing workflow are in [docs/SIGNING.md](docs/SIGNING.md).
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-SignPath signs both `NowPlaying.exe` and the Inno Setup installer; the installer is built **after** the app is signed so the embedded executable is signed as well. The published publisher is **SignPath Foundation**.
+- Authors, committers and reviewers: [@HogniW](https://github.com/HogniW) (solo maintainer)
+- Approvers: [@HogniW](https://github.com/HogniW) (organization owner)
+- Privacy policy: [PRIVACY.md](PRIVACY.md)
+
+The project uses SignPath Foundation’s manual release approval. The app and the Inno Setup installer are both signed; the installer is built after the app is signed so the embedded executable is signed too. Setup, artifact configurations, and the GitHub workflow are in [docs/SIGNING.md](docs/SIGNING.md).
 
 A self-signed certificate does not remove SmartScreen warnings.
 
@@ -155,6 +159,8 @@ Entries are keyed by track. The cache persists across restarts, is capped at 300
 
 ## Privacy
 
+See [PRIVACY.md](PRIVACY.md) for the full policy.
+
 - With Spotify connected, now-playing data and control requests go to `api.spotify.com` using your token.
 - Without a connection, the basic metadata stays on the machine (Windows media session).
 - In fallback mode, if **Look up release year online** is enabled, the song title, artist, and album are sent to `deezer.com`.
@@ -166,6 +172,7 @@ Entries are keyed by track. The cache persists across restarts, is capped at 300
 ```text
 .github/workflows/       CI, release, and SignPath signing workflows
 LICENSE                  MIT
+PRIVACY.md               privacy policy
 docs/SIGNING.md          SignPath Foundation setup and signing steps
 NowPlaying.csproj        .NET 10 WinForms project (single-file publish)
 NowPlaying.Tests.csproj  console build of the self-tests
