@@ -87,7 +87,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 - Approvers: [@HogniW](https://github.com/HogniW) (organization owner)
 - Privacy policy: [PRIVACY.md](PRIVACY.md)
 
-The project uses SignPath Foundation’s manual release approval. The app and the Inno Setup installer are both signed; the installer is built after the app is signed so the embedded executable is signed too. Setup, artifact configurations, and the GitHub workflow are in [docs/SIGNING.md](docs/SIGNING.md).
+The project uses SignPath Foundation’s manual release approval. The app and the Inno Setup installer are both signed; the installer is built after the app is signed so the embedded executable is signed too. Setup, artifact configurations, and the GitHub workflow are in [docs/SIGNING.md](docs/SIGNING.md). Release and signing rules for coding agents are in [AGENTS.md](AGENTS.md).
 
 A self-signed certificate does not remove SmartScreen warnings.
 
@@ -171,6 +171,7 @@ See [PRIVACY.md](PRIVACY.md) for the full policy.
 
 ```text
 .github/workflows/       CI, release, and SignPath signing workflows
+AGENTS.md                agent/release/signing guidelines
 LICENSE                  MIT
 PRIVACY.md               privacy policy
 docs/SIGNING.md          SignPath Foundation setup and signing steps
