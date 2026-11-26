@@ -1,0 +1,332 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace NowPlaying
+{
+    internal sealed class MediaCache
+    {
+        private const int MaxEntries = 300;
+        private const long MaxBytes = 80L * 1024 * 1024;
+
+        private readonly string _directory;
+        private readonly string _indexPath;
+        private readonly object _sync = new object();
+        private readonly Dictionary<string, Entry> _entries =
+            new Dictionary<string, Entry>(StringComparer.Ordinal);
+
+        public MediaCache(string directory = null)
+        {
+            if (!string.IsNullOrEmpty(directory))
+            {
+                _directory = directory;
+            }
+            else
+            {
+                string local = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "NowPlaying", "cache");
+                string roaming = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "NowPlaying");
+                _directory = TryPrepare(local) ? local : roaming;
+            }
+
+            _indexPath = Path.Combine(_directory, "index.json");
+            Load();
+        }
+
+        private static bool TryPrepare(string directory)
+        {
+            try
+            {
+                Directory.CreateDirectory(directory);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool TryEnrich(TrackInfo info)
+        {
+            if (info == null || string.IsNullOrEmpty(info.Key)) return false;
+            lock (_sync)
+            {
+                Entry entry;
+                if (!_entries.TryGetValue(info.Key, out entry)) return false;
+
+                if (!info.Year.HasValue) info.Year = entry.Year;
+                if (!info.HasCover && !string.IsNullOrEmpty(entry.CoverFile) &&
+                    (string.IsNullOrEmpty(info.CoverUrl) ||
+                     string.Equals(entry.CoverUrl, info.CoverUrl, StringComparison.Ordinal)))
+                {
+                    info.CoverBytes = ReadCover(entry.CoverFile);
+                }
+                if (string.IsNullOrEmpty(info.Title)) info.Title = entry.Title;
+                if (string.IsNullOrEmpty(info.Artist)) info.Artist = entry.Artist;
+                if (string.IsNullOrEmpty(info.Album)) info.Album = entry.Album;
+                return true;
+            }
+        }
+
+        public byte[] GetCover(string key, string coverUrl)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            lock (_sync)
+            {
+                Entry entry;
+                if (!_entries.TryGetValue(key, out entry)) return null;
+                if (!string.Equals(entry.CoverUrl, coverUrl, StringComparison.Ordinal)) return null;
+                return ReadCover(entry.CoverFile);
+            }
+        }
+
+        public void Put(TrackInfo info)
+        {
+            try
+            {
+                Directory.CreateDirectory(_directory);
+            }
+            catch
+            {
+                return;
+            }
+
+            if (info == null || !info.HasSession || string.IsNullOrEmpty(info.Key)) return;
+
+            lock (_sync)
+            {
+                Entry previous;
+                _entries.TryGetValue(info.Key, out previous);
+
+                if (previous != null &&
+                    string.Equals(previous.Title, info.Title ?? string.Empty, StringComparison.Ordinal) &&
+                    string.Equals(previous.Artist, info.Artist ?? string.Empty, StringComparison.Ordinal) &&
+                    string.Equals(previous.Album, info.Album ?? string.Empty, StringComparison.Ordinal) &&
+                    previous.Year == info.Year &&
+                    string.Equals(previous.CoverUrl, info.CoverUrl ?? string.Empty, StringComparison.Ordinal) &&
+                    (!info.HasCover || !string.IsNullOrEmpty(previous.CoverFile)))
+                {
+                    previous.LastSeenUtc = DateTime.UtcNow;
+                    return;
+                }
+
+                var entry = new Entry
+                {
+                    Key = info.Key,
+                    Title = info.Title ?? string.Empty,
+                    Artist = info.Artist ?? string.Empty,
+                    Album = info.Album ?? string.Empty,
+                    Year = info.Year,
+                    CoverUrl = info.CoverUrl ?? string.Empty,
+                    CoverFile = previous == null ? null : previous.CoverFile,
+                    LastSeenUtc = DateTime.UtcNow
+                };
+
+                if (info.HasCover)
+                {
+                    string file = CoverFileName(info.Key, info.CoverUrl);
+                    if (WriteCover(file, info.CoverBytes))
+                    {
+                        if (previous != null && !string.IsNullOrEmpty(previous.CoverFile) &&
+                            !string.Equals(previous.CoverFile, file, StringComparison.OrdinalIgnoreCase))
+                        {
+                            TryDelete(previous.CoverFile);
+                        }
+                        entry.CoverFile = file;
+                    }
+                }
+
+                _entries[info.Key] = entry;
+                Trim();
+                Save();
+            }
+        }
+
+        public void Remove(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            lock (_sync)
+            {
+                Entry entry;
+                if (!_entries.TryGetValue(key, out entry)) return;
+                _entries.Remove(key);
+                TryDelete(entry.CoverFile);
+                Save();
+            }
+        }
+
+        private void Load()
+        {
+            try
+            {
+                if (!File.Exists(_indexPath)) return;
+                string json = File.ReadAllText(_indexPath, Encoding.UTF8);
+                var entries = JsonSerializer.Deserialize<List<Entry>>(json);
+                if (entries == null) return;
+                foreach (Entry entry in entries)
+                {
+                    if (entry == null || string.IsNullOrEmpty(entry.Key)) continue;
+                    if (!string.IsNullOrEmpty(entry.CoverFile) &&
+                        !File.Exists(Path.Combine(_directory, entry.CoverFile)))
+                    {
+                        entry.CoverFile = null;
+                    }
+                    _entries[entry.Key] = entry;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Could not load the media cache.", ex);
+            }
+        }
+
+        private void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(_directory);
+                string json = JsonSerializer.Serialize(_entries.Values.ToList(),
+                    new JsonSerializerOptions { WriteIndented = false });
+                string temp = _indexPath + ".tmp";
+                File.WriteAllText(temp, json, new UTF8Encoding(false));
+                File.Move(temp, _indexPath, true);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Could not save the media cache.", ex);
+            }
+        }
+
+        private void Trim()
+        {
+            try
+            {
+                Directory.CreateDirectory(_directory);
+                var ordered = _entries.Values.OrderByDescending(e => e.LastSeenUtc).ToList();
+                long total = 0;
+                var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var remove = new List<Entry>();
+
+                foreach (Entry entry in ordered)
+                {
+                    long size = CoverSize(entry.CoverFile);
+                    if (keep.Count >= MaxEntries || total + size > MaxBytes)
+                    {
+                        remove.Add(entry);
+                        continue;
+                    }
+                    keep.Add(entry.Key);
+                    total += size;
+                }
+
+                foreach (Entry entry in remove)
+                {
+                    _entries.Remove(entry.Key);
+                    TryDelete(entry.CoverFile);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Could not trim the media cache.", ex);
+            }
+        }
+
+        private byte[] ReadCover(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return null;
+            try
+            {
+                string path = Path.Combine(_directory, file);
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private bool WriteCover(string file, byte[] bytes)
+        {
+            if (string.IsNullOrEmpty(file) || bytes == null || bytes.Length == 0) return false;
+            try
+            {
+                Directory.CreateDirectory(_directory);
+                string path = Path.Combine(_directory, file);
+                if (!File.Exists(path) || new FileInfo(path).Length != bytes.Length)
+                {
+                    string temp = path + ".tmp";
+                    File.WriteAllBytes(temp, bytes);
+                    File.Move(temp, path, true);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Could not cache an album cover.", ex);
+                return false;
+            }
+        }
+
+        private string CoverFileName(string key, string coverUrl)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(
+                    (key ?? string.Empty) + "\u001f" + (coverUrl ?? string.Empty)));
+                var builder = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) builder.Append(b.ToString("x2"));
+                return builder.ToString() + ".img";
+            }
+        }
+
+        private long CoverSize(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return 0;
+            try
+            {
+                string path = Path.Combine(_directory, file);
+                return File.Exists(path) ? new FileInfo(path).Length : 0;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        private void TryDelete(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return;
+            try
+            {
+                string path = Path.Combine(_directory, file);
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch
+            {
+            }
+        }
+
+        private sealed class Entry
+        {
+            public Entry()
+            {
+            }
+
+            public string Key { get; set; }
+            public string Title { get; set; }
+            public string Artist { get; set; }
+            public string Album { get; set; }
+            public int? Year { get; set; }
+            public string CoverUrl { get; set; }
+            public string CoverFile { get; set; }
+            public DateTime LastSeenUtc { get; set; }
+        }
+    }
+}
