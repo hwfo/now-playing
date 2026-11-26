@@ -35,7 +35,7 @@ jobs:
         run: .\dist\tests\NowPlaying.Tests.exe
 
       - name: Publish single-file app
-        run: dotnet publish NowPlaying.csproj -c Release --no-restore
+        run: dotnet publish NowPlaying.csproj -c Release
 
       - name: Upload app artifact
         uses: actions/upload-artifact@v5
