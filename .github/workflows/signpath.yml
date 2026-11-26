@@ -67,7 +67,7 @@ jobs:
       - name: Upload app for signing
         id: upload-app
         if: steps.config.outputs.configured == 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: unsigned-app
           path: dist/NowPlaying.exe
@@ -104,7 +104,7 @@ jobs:
       - name: Upload installer for signing
         id: upload-installer
         if: steps.config.outputs.configured == 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: unsigned-installer
           path: dist/installer/NowPlaying-Setup-*.exe
@@ -132,7 +132,7 @@ jobs:
 
       - name: Upload signed artifacts
         if: steps.config.outputs.configured == 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: NowPlaying-signed
           path: |
