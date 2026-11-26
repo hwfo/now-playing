@@ -1,0 +1,230 @@
+# Now Playing
+
+[![Build](https://github.com/hwfo/now-playing/actions/workflows/ci.yml/badge.svg)](https://github.com/hwfo/now-playing/actions/workflows/ci.yml)
+[![Release](https://github.com/hwfo/now-playing/actions/workflows/release.yml/badge.svg)](https://github.com/hwfo/now-playing/actions/workflows/release.yml)
+
+A small Windows tray app that shows the Spotify track that is currently playing.
+
+Repository: <https://github.com/hwfo/now-playing>
+
+![Now Playing card](docs/now-playing.png)
+
+The card shows the album cover, song title, artist, album, release year (when it can be resolved), playback state, and progress. It stays out of the way in the notification area, and the tray icon can show the album art too.
+
+## Features
+
+- Lives in the Windows notification area (system tray); no browser tab or console window.
+- With Spotify connected, everything comes from the Spotify Web API: metadata, covers, progress, and controls. This works with the **web player** and playback on your **phone**, not just the desktop app.
+- Polls the Web API every 5 seconds while the card is visible and every 10 seconds while hidden, and honours Spotify’s rate-limit backoff.
+- Disk cache for album covers, title, artist, album, and release year, keyed by track. Repeated tracks do not re-download covers or re-resolve metadata, including after a restart.
+- Windows media-session events trigger immediate updates for the desktop app. Spotify’s Web API has no push/webhook events, so phone and web-player changes are detected by the API poll.
+- If the API is rate-limited or temporarily unavailable, the card falls back to the local Windows media session and labels itself **`LOCAL`** instead of going blank.
+- Without a Spotify connection, it falls back to the local Windows media session (desktop app only).
+- Shows album art, song, artist, album, playback progress, and playback state.
+- Previous, play/pause, and next buttons, using Spotify's own playback controls.
+- With Spotify connected, the exact release date and highest-resolution album cover come from the Spotify API.
+- In local fallback mode, release-year lookup uses Deezer's public API (on by default, no account).
+- Pin button on the card: keeps the window always on top, prevents click-away hiding, and restores it if Windows tries to minimize it.
+- Album art as the tray icon, with a pause overlay.
+- Drag the card where you want it, or let it hide when it loses focus.
+- Optional start with Windows.
+- Single instance: launching it again just brings the card back.
+
+## Requirements
+
+- Windows 10 or Windows 11 (build 19041 or newer).
+- A Spotify account and playback on any device — desktop app, web player, or phone. Playback control requires Spotify Premium.
+- .NET 10 Desktop Runtime for the published single-file executable. If you install the .NET 10 SDK, the runtime is included.
+
+## Run it
+
+The quickest path is the prebuilt single executable:
+
+```powershell
+.\dist\NowPlaying.exe
+```
+
+Or download the latest installer from [Releases](https://github.com/hwfo/now-playing/releases).
+
+Click the tray icon once to show the card, click it again to hide it. Right-click for the menu. The card has previous, play/pause, and next buttons; they are disabled when Spotify reports that the action is not available. The pin button at the top right keeps the card always on top and stops it from being minimized or auto-hidden.
+
+To build it yourself:
+
+```powershell
+.\build.ps1
+.\build.ps1 -Test    # also builds and runs the self-tests
+```
+
+`build.ps1` is just a convenience wrapper around the project. The real build is:
+
+```powershell
+dotnet publish NowPlaying.csproj -c Release
+```
+
+The single-file output is `dist\NowPlaying.exe`.
+
+## Installer
+
+Build a standalone Inno Setup 7 installer:
+
+```powershell
+.\build-installer.ps1
+```
+
+Output:
+
+`dist\installer\NowPlaying-Setup-1.0.0.exe`
+
+The installer is per-user (no administrator rights), installs to `%LOCALAPPDATA%\Programs\NowPlaying`, creates a Start menu entry, offers a desktop shortcut, offers “Start with Windows”, stops an older running copy, and registers a standard uninstaller. Settings and the media cache under `%APPDATA%`/`%LOCALAPPDATA%` are preserved on uninstall.
+
+Windows SmartScreen will warn that the installer is from an **unknown publisher** because it is not code-signed. Click **Run anyway** until the signed build is available.
+
+## Code signing
+
+The project is prepared for [SignPath Foundation](https://signpath.org/) open-source code signing. The full setup, artifact-configuration examples, GitHub environment/secrets, and signing workflow are in [docs/SIGNING.md](docs/SIGNING.md).
+
+SignPath signs both `NowPlaying.exe` and the Inno Setup installer; the installer is built **after** the app is signed so the embedded executable is signed as well. The published publisher is **SignPath Foundation**.
+
+A self-signed certificate does not remove SmartScreen warnings.
+
+## Manual install for sign-in startup
+
+```powershell
+.\install.ps1
+```
+
+This copies the executable to `%LOCALAPPDATA%\Programs\NowPlaying`, creates a Start menu shortcut, adds a per-user Windows startup entry, and launches it. No administrator rights are needed.
+
+Use `.\install.ps1 -Uninstall` to remove the installed copy and startup entry. Your settings in `%APPDATA%\NowPlaying` are intentionally kept.
+
+You can also toggle startup from the tray menu or from **Settings**.
+
+## The tray menu
+
+- **Show now playing** — show the card.
+- **Connect Spotify… / Reconnect Spotify…** — shown until the Web API is connected with playback-control permission.
+- **Refresh now** — force an immediate playback-state refresh.
+- **Pin window** — keep the card visible and on top.
+- **Album art as tray icon** — use the cover instead of the app icon.
+- **Settings…** — Spotify connection, year lookup, tray icon, and startup.
+- **Start with Windows** — per-user startup entry.
+- **Open Spotify** — opens the Spotify app.
+- **Exit**.
+
+Drag the card by its cover or text to move it. Press `Esc` or click the `×` to hide it.
+
+## Spotify connection (recommended)
+
+Connecting Spotify makes the app use the Web API for **all** now-playing data and controls. That is what lets it see playback in the web player or on a phone. The local Windows session is only used while no Spotify account is connected.
+
+The first connection needs a one-time Client ID:
+
+1. Open <https://developer.spotify.com/dashboard> and create an app (any name; "Now Playing" is fine).
+2. Open the app's **Settings** and add this exact redirect URI:
+   `http://127.0.0.1:8765/callback`
+3. If the app is in development mode, add your Spotify account under **User Management**.
+4. Copy the app's **Client ID**.
+5. Open **Now Playing → Settings**, paste the Client ID, and click **Connect Spotify**.
+6. Approve the requested scopes in the browser. The app receives a refresh token and stores it encrypted with Windows DPAPI for your user account.
+
+The app requests:
+
+- `user-read-currently-playing`
+- `user-read-playback-state`
+- `user-modify-playback-state` (for previous/play-pause/next)
+
+Playback control requires **Spotify Premium**. Reading the current track works for free accounts.
+
+If you connected Spotify with an older build, disconnect and reconnect once so Spotify grants the playback-control scope.
+
+## Release year and album cover
+
+With Spotify connected, the exact release date and the largest available album cover come directly from the Spotify API.
+
+Without a connection, Windows exposes the song, artist, album, and cover, but not the release year. In that fallback mode the app queries [Deezer](https://www.deezer.com/) with the song title, artist, and album to find the album release date. This can be turned off in **Settings**. It sends only those three pieces of now-playing metadata, and results are cached.
+
+## Caching
+
+The app keeps a disk cache in `%LOCALAPPDATA%\NowPlaying\cache` (or `%APPDATA%\NowPlaying` if the local profile is not writable):
+
+- Cover image bytes
+- Title, artist, and album
+- Release year
+
+Entries are keyed by track. The cache persists across restarts, is capped at 300 tracks / 80 MB, and is trimmed oldest-first. It avoids re-downloading covers and re-resolving year metadata for tracks you have played before. It does **not** remove the need to poll the API to detect a track change; the Web API remains the live source.
+
+## Privacy
+
+- With Spotify connected, now-playing data and control requests go to `api.spotify.com` using your token.
+- Without a connection, the basic metadata stays on the machine (Windows media session).
+- In fallback mode, if **Look up release year online** is enabled, the song title, artist, and album are sent to `deezer.com`.
+- The Spotify refresh token is encrypted with Windows DPAPI under your user account; the config file is `%APPDATA%\NowPlaying\config.json`.
+- No analytics or telemetry.
+
+## Project layout
+
+```text
+.github/workflows/       CI, release, and SignPath signing workflows
+LICENSE                  MIT
+docs/SIGNING.md          SignPath Foundation setup and signing steps
+NowPlaying.csproj        .NET 10 WinForms project (single-file publish)
+NowPlaying.Tests.csproj  console build of the self-tests
+build.ps1                publish + optional tests
+build-installer.ps1      build the Inno Setup installer
+installer/NowPlaying.iss Inno Setup definition
+install.ps1              per-user portable install and startup entry
+src/
+  Program.cs             startup, single instance, preview diagnostics
+  TrayAppContext.cs      tray icon, menu, polling
+  NowPlayingForm.cs      compact now-playing card
+  SettingsForm.cs        settings dialog
+  MediaSessionReader.cs  Windows media session + album art
+  SpotifyClient.cs       PKCE OAuth + Spotify Web API playback metadata/controls
+  ReleaseYearLookup.cs   Deezer release-year lookup
+  AppConfig.cs           JSON settings + DPAPI token storage
+  TrayIconFactory.cs     tray icons
+  UiControls.cs          small owner-drawn WinForms controls
+  Theme.cs               colors, fonts, helpers
+  NativeMethods.cs       Win32/DWM helpers
+  SelfTest.cs            pure-logic checks
+assets/icon.ico          application icon
+docs/now-playing.png     screenshot
+```
+
+## Troubleshooting
+
+**"Nothing playing" / "Spotify not detected"**
+Start playback on any Spotify device (desktop app, web player, or phone). With Spotify connected, the app follows the account's active playback. Without a connection it only sees the local desktop app. If a track recently changed, wait a second; the app polls once per second.
+
+**Playback buttons do nothing**
+Playback control requires Spotify Premium and an active device. If you connected before playback-control support was added, open **Settings**, disconnect, and reconnect to grant the new scope.
+
+**The card says “LOCAL”**
+The app is reading the Windows media session rather than the Web API. This happens when Spotify is not connected, or while the Web API is rate-limited/unavailable. It will switch back to **`API`** automatically when Spotify allows requests again. If it stays on LOCAL while Spotify is connected, open **Reconnect Spotify…** once.
+
+**Spotify rate limit / card says “RATE LIMITED”**
+Spotify temporarily rejects API requests with HTTP 429. The app now polls every 5 seconds instead of every second and backs off progressively, so this should clear on its own. If the local desktop app is playing, the card keeps showing it with the LOCAL badge. Playback on the phone or web player needs the API and will resume when the limit clears. Avoid spamming **Refresh now** while rate-limited.
+
+**Text and cover do not match, or the track looks stale**
+Use **Refresh now** in the tray menu. The app now keeps API and local frames separate, so a cover cannot be carried across sources. If the card still looks stale, send a screenshot with the status badge visible.
+
+Make sure the Spotify account connected to the app is the same account playing on the desktop, phone, or web player. The API follows the connected account, not whatever another Spotify account is showing in its desktop window.
+
+**No album art**
+Some ads, podcasts, or local files have no cover. With Spotify connected, the app uses the largest cover returned by the API.
+
+**No release year**
+In Spotify-connected mode the year comes directly from the album's release date. In local fallback mode, Deezer may not find an exact match.
+
+**Spotify login window does not complete**
+Port `8765` must be free and the redirect URI in the Spotify app must exactly match `http://127.0.0.1:8765/callback`. Close anything else using that port and try again.
+
+**App does not start with Windows**
+Open **Settings** and toggle **Start with Windows**, or run `install.ps1`. The startup entry is per-user under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NowPlaying`.
+
+**Logs**
+`%APPDATA%\NowPlaying\nowplaying.log` contains error details. Configuration is in `%APPDATA%\NowPlaying\config.json`.
+
+## Notes
+
+This is a tray application, not a Windows service. A service cannot display a tray icon or interact with the signed-in user's desktop, so the app runs in the user session and uses the startup entry to keep itself available after sign-in.

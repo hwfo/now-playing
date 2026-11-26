@@ -1,0 +1,140 @@
+# SignPath Foundation signing template.
+#
+# This workflow is intentionally dormant until the repository has been accepted
+# into SignPath Foundation and the repository variables/secrets below exist.
+# See docs/SIGNING.md for setup and required artifact configurations.
+#
+# Signing order matters:
+#   1. sign NowPlaying.exe
+#   2. replace the unsigned exe with the signed one
+#   3. build the Inno Setup installer around the signed exe
+#   4. sign the installer
+#   5. publish both signed files
+
+name: Sign and release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  sign:
+    runs-on: windows-latest
+    environment: release-signing
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Check SignPath configuration
+        id: config
+        shell: pwsh
+        env:
+          API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          APP_CONFIG: ${{ vars.SIGNPATH_APP_ARTIFACT_CONFIGURATION_SLUG }}
+          INSTALLER_CONFIG: ${{ vars.SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION_SLUG }}
+        run: |
+          $missing = @()
+          if (-not $env:API_TOKEN) { $missing += 'SIGNPATH_API_TOKEN' }
+          if (-not $env:ORGANIZATION_ID) { $missing += 'SIGNPATH_ORGANIZATION_ID' }
+          if (-not $env:PROJECT_SLUG) { $missing += 'SIGNPATH_PROJECT_SLUG' }
+          if (-not $env:POLICY_SLUG) { $missing += 'SIGNPATH_SIGNING_POLICY_SLUG' }
+          if (-not $env:APP_CONFIG) { $missing += 'SIGNPATH_APP_ARTIFACT_CONFIGURATION_SLUG' }
+          if (-not $env:INSTALLER_CONFIG) { $missing += 'SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION_SLUG' }
+
+          if ($missing.Count -gt 0) {
+            "configured=false" >> $env:GITHUB_OUTPUT
+            Write-Host "::notice::SignPath is not configured yet. Missing: $($missing -join ', '). See docs/SIGNING.md."
+          } else {
+            "configured=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Build unsigned app
+        if: steps.config.outputs.configured == 'true'
+        run: .\build.ps1 -Test
+
+      - name: Upload app for signing
+        id: upload-app
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-app
+          path: dist/NowPlaying.exe
+
+      - name: Sign app
+        if: steps.config.outputs.configured == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_APP_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-app.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-app
+
+      - name: Use signed app
+        if: steps.config.outputs.configured == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem signed-app -Recurse -Filter NowPlaying.exe | Select-Object -First 1
+          if (-not $signed) { throw 'SignPath did not return NowPlaying.exe.' }
+          Copy-Item $signed.FullName dist/NowPlaying.exe -Force
+
+      - name: Install Inno Setup
+        if: steps.config.outputs.configured == 'true'
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer around signed app
+        if: steps.config.outputs.configured == 'true'
+        run: .\build-installer.ps1 -SkipBuild
+
+      - name: Upload installer for signing
+        id: upload-installer
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: dist/installer/NowPlaying-Setup-*.exe
+
+      - name: Sign installer
+        if: steps.config.outputs.configured == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-installer
+
+      - name: Use signed installer
+        if: steps.config.outputs.configured == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem signed-installer -Recurse -Filter 'NowPlaying-Setup-*.exe' | Select-Object -First 1
+          if (-not $signed) { throw 'SignPath did not return the installer.' }
+          Copy-Item $signed.FullName (Join-Path dist/installer $signed.Name) -Force
+
+      - name: Upload signed artifacts
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NowPlaying-signed
+          path: |
+            dist/NowPlaying.exe
+            dist/installer/NowPlaying-Setup-*.exe

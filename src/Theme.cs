@@ -1,0 +1,114 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+
+namespace NowPlaying
+{
+    internal static class Theme
+    {
+        public static readonly Color Background = Color.FromArgb(17, 17, 17);
+        public static readonly Color BackgroundTop = Color.FromArgb(28, 28, 28);
+        public static readonly Color Surface = Color.FromArgb(24, 24, 24);
+        public static readonly Color Border = Color.FromArgb(48, 48, 48);
+        public static readonly Color Text = Color.FromArgb(245, 245, 245);
+        public static readonly Color Muted = Color.FromArgb(166, 166, 166);
+        public static readonly Color Faint = Color.FromArgb(114, 114, 114);
+        public static readonly Color Accent = Color.FromArgb(30, 215, 96);
+        public static readonly Color AccentDim = Color.FromArgb(24, 156, 72);
+        public static readonly Color Track = Color.FromArgb(42, 42, 42);
+
+        public static readonly Font TitleFont = MakeFont("Segoe UI Semibold", 13.5f, FontStyle.Regular);
+        public static readonly Font ArtistFont = MakeFont("Segoe UI", 10.5f, FontStyle.Regular);
+        public static readonly Font BodyFont = MakeFont("Segoe UI", 9.5f, FontStyle.Regular);
+        public static readonly Font SmallFont = MakeFont("Segoe UI", 8.75f, FontStyle.Regular);
+        public static readonly Font TinyFont = MakeFont("Segoe UI Semibold", 7.5f, FontStyle.Regular);
+        public static readonly Font HeadingFont = MakeFont("Segoe UI Semibold", 19f, FontStyle.Regular);
+        public static readonly Font SectionFont = MakeFont("Segoe UI Semibold", 10.5f, FontStyle.Regular);
+
+        private static Font MakeFont(string family, float size, FontStyle style)
+        {
+            try
+            {
+                return new Font(family, size, style, GraphicsUnit.Point);
+            }
+            catch
+            {
+                return new Font("Segoe UI", size, style, GraphicsUnit.Point);
+            }
+        }
+
+        public static GraphicsPath RoundedRect(RectangleF bounds, float radius)
+        {
+            var path = new GraphicsPath();
+            float diameter = Math.Max(1f, radius * 2f);
+            if (radius <= 0.1f)
+            {
+                path.AddRectangle(bounds);
+                path.CloseFigure();
+                return path;
+            }
+
+            var arc = new RectangleF(bounds.X, bounds.Y, diameter, diameter);
+            path.AddArc(arc, 180, 90);
+            arc.X = bounds.Right - diameter;
+            path.AddArc(arc, 270, 90);
+            arc.Y = bounds.Bottom - diameter;
+            path.AddArc(arc, 0, 90);
+            arc.X = bounds.Left;
+            path.AddArc(arc, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        public static void FillRounded(Graphics g, RectangleF bounds, float radius, Color color)
+        {
+            using (var path = RoundedRect(bounds, radius))
+            using (var brush = new SolidBrush(color))
+            {
+                g.FillPath(brush, path);
+            }
+        }
+
+        public static void DrawRoundedBorder(Graphics g, RectangleF bounds, float radius, Color color, float width)
+        {
+            using (var path = RoundedRect(bounds, radius))
+            using (var pen = new Pen(color, width))
+            {
+                g.DrawPath(pen, path);
+            }
+        }
+
+        public static string Truncate(string value, int maxLength)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            value = value.Replace("\r", " ").Replace("\n", " ").Trim();
+            if (value.Length <= maxLength) return value;
+            if (maxLength <= 1) return value.Substring(0, maxLength);
+            return value.Substring(0, maxLength - 1).TrimEnd() + "\u2026";
+        }
+
+        public static string Normalize(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+            string decomposed = value.Normalize(System.Text.NormalizationForm.FormD);
+            var builder = new System.Text.StringBuilder(decomposed.Length);
+            bool space = false;
+            foreach (char c in decomposed)
+            {
+                var category = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c);
+                if (category == System.Globalization.UnicodeCategory.NonSpacingMark) continue;
+                if (char.IsLetterOrDigit(c))
+                {
+                    if (space && builder.Length > 0) builder.Append(' ');
+                    space = false;
+                    builder.Append(char.ToLowerInvariant(c));
+                }
+                else if (char.IsWhiteSpace(c) || c == '-' || c == '_' || c == '\'' || c == '\u2019')
+                {
+                    space = true;
+                }
+            }
+            return builder.ToString().Trim();
+        }
+    }
+}

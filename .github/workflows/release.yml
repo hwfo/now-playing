@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build app and run tests
+        run: .\build.ps1 -Test
+
+      - name: Build installer
+        run: .\build-installer.ps1 -SkipBuild
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NowPlaying-release
+          path: |
+            dist/NowPlaying.exe
+            dist/installer/NowPlaying-Setup-*.exe
+            dist/installer/SHA256SUMS.txt
+
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $files = @()
+          $files += (Get-ChildItem dist/installer/NowPlaying-Setup-*.exe).FullName
+          $files += (Resolve-Path dist/NowPlaying.exe).Path
+          $files += (Resolve-Path dist/installer/SHA256SUMS.txt).Path
+          gh release create $env:GITHUB_REF_NAME @files `
+            --title "Now Playing $env:GITHUB_REF_NAME" `
+            --generate-notes
