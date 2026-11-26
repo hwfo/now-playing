@@ -5,11 +5,12 @@ This repository is prepared for **SignPath Foundation** code signing. SignPath F
 ## 1. Apply
 
 1. Make sure this repository is public and carries the MIT license.
-2. Apply through <https://signpath.org/>.
-3. Install the [SignPath GitHub App](https://github.com/apps/signpath) and grant it access to `hwfo/now-playing`.
-4. In SignPath, create a project for the repository and a release signing policy.
-5. Create an artifact configuration for the application executable and one for the installer executable.
-6. Install the SignPath trusted build system for GitHub.com if it is not already linked to the organization.
+2. Confirm the **Code signing policy** and **Privacy policy** sections in [README.md](../README.md) and [PRIVACY.md](../PRIVACY.md) are current.
+3. Apply through <https://signpath.org/>.
+4. Install the [SignPath GitHub App](https://github.com/apps/signpath) and grant it access to `hwfo/now-playing`.
+5. In SignPath, create a project for the repository and a release signing policy.
+6. Create an artifact configuration for the application executable and one for the installer executable.
+7. Install the SignPath trusted build system for GitHub.com if it is not already linked to the organization.
 
 Approval and the exact project configuration are controlled by SignPath Foundation, not by this repository.
 
@@ -38,6 +39,8 @@ Installer configuration (suggested slug: `installer-exe`):
 ```
 
 Use the exact slugs from your SignPath project in the repository variables below. If SignPath’s artifact configuration uses different path matching, adjust those files and the workflow copy steps accordingly.
+
+The app and installer set the product name **Now Playing** and product version **1.0.0**. Add SignPath file-metadata restrictions for those values if your policy requires them.
 
 ## 3. GitHub configuration
 
