@@ -77,19 +77,11 @@ Output:
 
 The installer is per-user (no administrator rights), installs to `%LOCALAPPDATA%\Programs\NowPlaying`, creates a Start menu entry, offers a desktop shortcut, offers “Start with Windows”, stops an older running copy, and registers a standard uninstaller. Settings and the media cache under `%APPDATA%`/`%LOCALAPPDATA%` are preserved on uninstall.
 
-Windows SmartScreen will warn that the installer is from an **unknown publisher** because it is not code-signed. Click **Run anyway** until the signed build is available.
+Windows SmartScreen will warn that the installer is from an **unknown publisher** because it is not code-signed. Click **Run anyway**.
 
-## Code signing policy
+## Code signing
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-- Authors, committers and reviewers: [@HogniW](https://github.com/HogniW) (solo maintainer)
-- Approvers: [@HogniW](https://github.com/HogniW) (organization owner)
-- Privacy policy: [PRIVACY.md](PRIVACY.md)
-
-The project uses SignPath Foundation’s manual release approval. The app and the Inno Setup installer are both signed; the installer is built after the app is signed so the embedded executable is signed too. Setup, artifact configurations, and the GitHub workflow are in [docs/SIGNING.md](docs/SIGNING.md). Release and signing rules for coding agents are in [AGENTS.md](AGENTS.md).
-
-A self-signed certificate does not remove SmartScreen warnings.
+Builds are currently unsigned. Windows SmartScreen may show an “Unknown publisher” warning; click **Run anyway**. Removing that warning requires a trusted code-signing certificate; self-signed certificates do not satisfy SmartScreen.
 
 ## Manual install for sign-in startup
 
@@ -170,11 +162,9 @@ See [PRIVACY.md](PRIVACY.md) for the full policy.
 ## Project layout
 
 ```text
-.github/workflows/       CI, release, and SignPath signing workflows
-AGENTS.md                agent/release/signing guidelines
+.github/workflows/       CI and release workflows
 LICENSE                  MIT
 PRIVACY.md               privacy policy
-docs/SIGNING.md          SignPath Foundation setup and signing steps
 NowPlaying.csproj        .NET 10 WinForms project (single-file publish)
 NowPlaying.Tests.csproj  console build of the self-tests
 build.ps1                publish + optional tests
