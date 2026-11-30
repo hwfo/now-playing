@@ -10,7 +10,7 @@ namespace NowPlaying
         private readonly AppConfig _config;
         private readonly SpotifyClient _spotify;
         private readonly Action _onChanged;
-        private readonly Action<int> _onTransparencyPreview;
+        private readonly Action<int> _onOpacityPreview;
         private readonly TextBox _clientId;
         private readonly Button _connect;
         private readonly Button _disconnect;
@@ -21,12 +21,12 @@ namespace NowPlaying
         private bool _loading;
 
         public SettingsForm(AppConfig config, SpotifyClient spotify, Action onChanged,
-            Action<int> onTransparencyPreview)
+            Action<int> onOpacityPreview)
         {
             _config = config;
             _spotify = spotify;
             _onChanged = onChanged;
-            _onTransparencyPreview = onTransparencyPreview;
+            _onOpacityPreview = onOpacityPreview;
 
             Text = "Now Playing settings";
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -145,59 +145,51 @@ namespace NowPlaying
             var separatorTwo = MakeSeparator(20, 368, 520);
             var displayHeading = MakeLabel("DISPLAY & DATA", Theme.SectionFont, Theme.Text, 20, 384, 520, 22);
 
-            var transparencyLabel = MakeLabel("Transparency", Theme.SmallFont, Theme.Text,
+            var opacityLabel = MakeLabel("Opacity", Theme.SmallFont, Theme.Text,
                 20, 414, 120, 20);
-            int initialTransparency = Math.Max(10, Math.Min(100, config.Transparency));
-            config.Transparency = initialTransparency;
-            var transparencyValue = MakeLabel(initialTransparency + "%", Theme.SmallFont, Theme.Accent,
+            int initialOpacity = Math.Max(0, Math.Min(100, config.Opacity));
+            config.Opacity = initialOpacity;
+            var opacityValue = MakeLabel(initialOpacity + "%", Theme.SmallFont, Theme.Accent,
                 468, 414, 60, 20);
-            transparencyValue.TextAlign = ContentAlignment.MiddleRight;
-            var transparencySlider = new TrackBar
+            opacityValue.TextAlign = ContentAlignment.MiddleRight;
+            var opacitySlider = new TrackBar
             {
                 Location = new Point(150, 406),
                 Size = new Size(310, 42),
-                Minimum = 10,
+                Minimum = 0,
                 Maximum = 100,
                 TickFrequency = 10,
                 SmallChange = 1,
                 LargeChange = 10,
-                Value = initialTransparency,
+                Value = initialOpacity,
                 TickStyle = TickStyle.BottomRight,
                 BackColor = Theme.Background,
                 ForeColor = Theme.Text
             };
-            var transparencyHint = MakeLabel("10% minimum  ·  100% = invisible",
+            var opacityHint = MakeLabel("0% = invisible  ·  100% = fully opaque",
                 Theme.TinyFont, Theme.Faint, 150, 448, 300, 16);
-            transparencySlider.ValueChanged += delegate
+            opacitySlider.ValueChanged += delegate
             {
                 if (_loading) return;
-                _config.Transparency = transparencySlider.Value;
-                transparencyValue.Text = transparencySlider.Value + "%";
-                if (_onTransparencyPreview != null) _onTransparencyPreview(transparencySlider.Value);
+                _config.Opacity = opacitySlider.Value;
+                opacityValue.Text = opacitySlider.Value + "%";
+                if (_onOpacityPreview != null) _onOpacityPreview(opacitySlider.Value);
             };
 
-            _artCheck = new CheckBox
+            _artCheck = new DarkCheckBox
             {
                 Text = "Use album art as the tray icon",
                 Location = new Point(20, 470),
                 Size = new Size(400, 24),
-                Checked = config.UseAlbumArtTrayIcon,
-                FlatStyle = FlatStyle.Flat,
-                ForeColor = Theme.Text,
-                BackColor = Color.Transparent,
-                Font = Theme.SmallFont
+                Checked = config.UseAlbumArtTrayIcon
             };
 
-            _yearCheck = new CheckBox
+            _yearCheck = new DarkCheckBox
             {
                 Text = "Look up release year online (Deezer)",
                 Location = new Point(20, 498),
                 Size = new Size(400, 24),
-                Checked = config.LookUpReleaseYear,
-                FlatStyle = FlatStyle.Flat,
-                ForeColor = Theme.Text,
-                BackColor = Color.Transparent,
-                Font = Theme.SmallFont
+                Checked = config.LookUpReleaseYear
             };
 
             var privacy = MakeLabel(
@@ -205,16 +197,12 @@ namespace NowPlaying
                 "No account details are shared, and results are cached.",
                 Theme.SmallFont, Theme.Faint, 40, 524, 492, 32);
 
-            _startupCheck = new CheckBox
+            _startupCheck = new DarkCheckBox
             {
                 Text = "Start with Windows (keeps the app in the tray after sign-in)",
                 Location = new Point(20, 562),
                 Size = new Size(500, 24),
-                Checked = StartupManager.IsEnabled(),
-                FlatStyle = FlatStyle.Flat,
-                ForeColor = Theme.Text,
-                BackColor = Color.Transparent,
-                Font = Theme.SmallFont
+                Checked = StartupManager.IsEnabled()
             };
             _startupCheck.CheckedChanged += StartupChanged;
 
@@ -242,10 +230,10 @@ namespace NowPlaying
             Controls.Add(premiumNote);
             Controls.Add(separatorTwo);
             Controls.Add(displayHeading);
-            Controls.Add(transparencyLabel);
-            Controls.Add(transparencyValue);
-            Controls.Add(transparencySlider);
-            Controls.Add(transparencyHint);
+            Controls.Add(opacityLabel);
+            Controls.Add(opacityValue);
+            Controls.Add(opacitySlider);
+            Controls.Add(opacityHint);
             Controls.Add(_artCheck);
             Controls.Add(_yearCheck);
             Controls.Add(privacy);

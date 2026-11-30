@@ -15,13 +15,6 @@ namespace NowPlaying
         [STAThread]
         private static void Main(string[] args)
         {
-            if (Array.IndexOf(args, "--selftest") >= 0)
-            {
-                NativeMethods.AttachConsole(NativeMethods.AttachParentProcess);
-                Environment.ExitCode = SelfTest.Run();
-                return;
-            }
-
             int previewIndex = Array.IndexOf(args, "--preview");
             if (previewIndex >= 0)
             {

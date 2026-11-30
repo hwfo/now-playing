@@ -1,0 +1,258 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using Xunit;
+
+namespace NowPlaying.Tests
+{
+    public sealed class NowPlayingFormTests
+    {
+        private static AppConfig Config()
+        {
+            return new AppConfig
+            {
+                UseAlbumArtTrayIcon = false,
+                LookUpReleaseYear = false,
+                Opacity = 90
+            };
+        }
+
+        private static TextBlock Block(NowPlayingForm form, int x, int y)
+        {
+            return form.Controls.OfType<TextBlock>()
+                .Single(block => block.Location.X == x && block.Location.Y == y);
+        }
+
+        private static TransportButton Transport(NowPlayingForm form, TransportAction action)
+        {
+            return form.Controls.OfType<TransportButton>().Single(button => button.Action == action);
+        }
+
+        private static TrackInfo PlayingTrack()
+        {
+            return new TrackInfo
+            {
+                HasSession = true,
+                Source = "api",
+                Title = "Praise The Lord (Da Shine)",
+                Artist = "A$AP Rocky, Skepta",
+                Album = "TESTING",
+                Year = 2018,
+                IsPlaying = true,
+                Progress = 0.43,
+                CanTogglePlayPause = true,
+                CanSkipNext = true,
+                CanSkipPrevious = false
+            };
+        }
+
+        [Fact]
+        public void Form_HasNoCloseButton()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                IconButton[] buttons = form.Controls.OfType<IconButton>().ToArray();
+
+                Assert.Single(buttons);
+                Assert.Equal("\u2699", buttons[0].Text);
+            }
+        }
+
+        [Fact]
+        public void TitleBlock_HasRoomForTwoLines()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                TextBlock title = Block(form, 162, 16);
+                Size measured = TextRenderer.MeasureText(
+                    "Tia Tamera (feat. Rico Nasty)",
+                    title.Font,
+                    new Size(title.Width, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis |
+                    TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+
+                Assert.True(measured.Height <= title.Height,
+                    "two-line title needs " + measured.Height + "px but the control is " + title.Height + "px");
+            }
+        }
+
+        [Fact]
+        public void UpdateTrack_ShowsTrackMetadataAndControls()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                form.UpdateTrack(PlayingTrack());
+
+                Assert.Equal("Praise The Lord (Da Shine)", Block(form, 162, 16).Text);
+                Assert.Equal("A$AP Rocky, Skepta", Block(form, 162, 70).Text);
+                Assert.Equal("TESTING  \u00B7  2018", Block(form, 162, 94).Text);
+                Assert.Equal("\u25CF  PLAYING  \u00B7  API", Block(form, 274, 122).Text);
+                Assert.Equal(0.43, form.Controls.OfType<ProgressLine>().Single().Value, 6);
+                Assert.False(Transport(form, TransportAction.Previous).Enabled);
+                Assert.True(Transport(form, TransportAction.PlayPause).Enabled);
+                Assert.True(Transport(form, TransportAction.PlayPause).IsPlaying);
+                Assert.True(Transport(form, TransportAction.Next).Enabled);
+            }
+        }
+
+        [Fact]
+        public void UpdateTrack_WhenNothingIsPlayingShowsLocalWaitingState()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                form.UpdateTrack(TrackInfo.Empty());
+
+                Assert.Equal("Nothing playing", Block(form, 162, 16).Text);
+                Assert.Equal("Start a song in Spotify", Block(form, 162, 70).Text);
+                Assert.Equal("Waiting for Spotify", Block(form, 162, 94).Text);
+                Assert.Equal("NOT DETECTED", Block(form, 274, 122).Text);
+                Assert.False(Transport(form, TransportAction.PlayPause).Enabled);
+                Assert.False(Transport(form, TransportAction.PlayPause).IsPlaying);
+            }
+        }
+
+        [Fact]
+        public void UpdateTrack_WhenApiHasNoPlaybackShowsApiWaitingState()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                TrackInfo info = TrackInfo.Empty();
+                info.Source = "api";
+                form.UpdateTrack(info);
+
+                Assert.Equal("NO PLAYBACK", Block(form, 274, 122).Text);
+            }
+        }
+
+        [Theory]
+        [InlineData("RATE LIMITED")]
+        [InlineData("API UNAVAILABLE")]
+        public void UpdateTrack_WhenApiIsUnavailableShowsFallbackNotice(string statusMessage)
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                TrackInfo info = TrackInfo.Empty();
+                info.Source = "api";
+                info.StatusMessage = statusMessage;
+                form.UpdateTrack(info);
+
+                Assert.Equal("Spotify unavailable", Block(form, 162, 16).Text);
+                Assert.Equal("Retrying automatically", Block(form, 162, 70).Text);
+                Assert.Equal("Local desktop fallback is used when available", Block(form, 162, 94).Text);
+                Assert.Equal(statusMessage, Block(form, 274, 122).Text);
+                Assert.Equal(Color.FromArgb(230, 190, 90), Block(form, 274, 122).ForeColor);
+                Assert.False(Transport(form, TransportAction.Previous).Enabled);
+                Assert.False(Transport(form, TransportAction.PlayPause).Enabled);
+                Assert.False(Transport(form, TransportAction.Next).Enabled);
+            }
+        }
+
+        [Fact]
+        public void UpdateTrack_WithoutTitleShowsAdvertisementPlaceholder()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                form.UpdateTrack(new TrackInfo
+                {
+                    HasSession = true,
+                    Source = "local",
+                    Title = "",
+                    Artist = "",
+                    Album = null,
+                    IsPlaying = false
+                });
+
+                Assert.Equal("Advertisement", Block(form, 162, 16).Text);
+                Assert.Equal("Unknown artist", Block(form, 162, 70).Text);
+                Assert.Equal(string.Empty, Block(form, 162, 94).Text);
+                Assert.Equal("\u25CF  PAUSED  \u00B7  LOCAL", Block(form, 274, 122).Text);
+            }
+        }
+
+        [Fact]
+        public void UpdateTrack_ShowsYearWithoutAlbum()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                TrackInfo info = PlayingTrack();
+                info.Album = "";
+                form.UpdateTrack(info);
+
+                Assert.Equal("2018", Block(form, 162, 94).Text);
+            }
+        }
+
+        [Fact]
+        public void UpdateTrack_WithoutYearDoesNotAppendADot()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                TrackInfo info = PlayingTrack();
+                info.Year = null;
+                form.UpdateTrack(info);
+
+                Assert.Equal("TESTING", Block(form, 162, 94).Text);
+            }
+        }
+
+        [Fact]
+        public void UpdateTrack_LoadsAndClearsAlbumCover()
+        {
+            byte[] png;
+            using (var bitmap = new Bitmap(4, 4))
+            using (var stream = new MemoryStream())
+            {
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                png = stream.ToArray();
+            }
+
+            using (var form = new NowPlayingForm(Config()))
+            {
+                TrackInfo info = PlayingTrack();
+                info.CoverBytes = png;
+                form.UpdateTrack(info);
+                var cover = form.Controls.OfType<CoverView>().Single();
+                Assert.NotNull(cover.ImageKey);
+
+                form.UpdateTrack(PlayingTrack());
+                Assert.Null(cover.ImageKey);
+            }
+        }
+
+        [Theory]
+        [InlineData(0, 0.0)]
+        [InlineData(50, 0.5)]
+        [InlineData(100, 1.0)]
+        [InlineData(-10, 0.0)]
+        [InlineData(150, 1.0)]
+        public void SetOpacity_MapsPercentToWindowOpacity(int percent, double expected)
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                form.SetOpacity(percent);
+
+                Assert.Equal(expected, form.Opacity, 6);
+            }
+        }
+
+        [Fact]
+        public void ConstructorHonorsPinAndSuppressHideSettings()
+        {
+            AppConfig config = Config();
+            config.PinWindow = true;
+
+            using (var form = new NowPlayingForm(config))
+            {
+                Assert.True(form.Pinned);
+                Assert.True(form.TopMost);
+
+                form.SuppressHide = true;
+                Assert.True(form.SuppressHide);
+                form.SuppressHide = false;
+                Assert.False(form.SuppressHide);
+            }
+        }
+    }
+}
