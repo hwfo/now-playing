@@ -147,24 +147,26 @@ namespace NowPlaying
 
             var transparencyLabel = MakeLabel("Transparency", Theme.SmallFont, Theme.Text,
                 20, 414, 120, 20);
-            var transparencyValue = MakeLabel(config.Transparency + "%", Theme.SmallFont, Theme.Accent,
+            int initialTransparency = Math.Max(10, Math.Min(100, config.Transparency));
+            config.Transparency = initialTransparency;
+            var transparencyValue = MakeLabel(initialTransparency + "%", Theme.SmallFont, Theme.Accent,
                 468, 414, 60, 20);
             transparencyValue.TextAlign = ContentAlignment.MiddleRight;
             var transparencySlider = new TrackBar
             {
                 Location = new Point(150, 406),
                 Size = new Size(310, 42),
-                Minimum = 0,
+                Minimum = 10,
                 Maximum = 100,
                 TickFrequency = 10,
                 SmallChange = 1,
                 LargeChange = 10,
-                Value = config.Transparency,
+                Value = initialTransparency,
                 TickStyle = TickStyle.BottomRight,
                 BackColor = Theme.Background,
                 ForeColor = Theme.Text
             };
-            var transparencyHint = MakeLabel("0% = opaque  ·  100% = invisible",
+            var transparencyHint = MakeLabel("10% minimum  ·  100% = invisible",
                 Theme.TinyFont, Theme.Faint, 150, 448, 300, 16);
             transparencySlider.ValueChanged += delegate
             {

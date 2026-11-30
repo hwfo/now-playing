@@ -25,7 +25,7 @@ The card shows the album cover, song title, artist, album, release year (when it
 - With Spotify connected, the exact release date and highest-resolution album cover come from the Spotify API.
 - In local fallback mode, release-year lookup uses Deezer's public API (on by default, no account).
 - Pin button on the card: keeps the window always on top, prevents click-away hiding, and restores it if Windows tries to minimize it.
-- Adjustable window transparency from **0% (opaque) to 100% (invisible)** with a live-preview slider in Settings.
+- Adjustable window transparency from **10% to 100%** with a live-preview slider in Settings.
 - Album art as the tray icon, with a pause overlay.
 - Drag the card where you want it, or let it hide when it loses focus.
 - Optional start with Windows.

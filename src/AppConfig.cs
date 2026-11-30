@@ -40,7 +40,7 @@ namespace NowPlaying
             UseAlbumArtTrayIcon = true;
             LookUpReleaseYear = true;
             PinWindow = false;
-            Transparency = 0;
+            Transparency = 10;
             FirstRunDone = false;
         }
 
@@ -65,7 +65,7 @@ namespace NowPlaying
                 if (loaded.SpotifyClientId == null) loaded.SpotifyClientId = string.Empty;
                 if (loaded.RefreshTokenProtected == null) loaded.RefreshTokenProtected = string.Empty;
                 if (loaded.GrantedScopes == null) loaded.GrantedScopes = string.Empty;
-                loaded.Transparency = Math.Max(0, Math.Min(100, loaded.Transparency));
+                loaded.Transparency = Math.Max(10, Math.Min(100, loaded.Transparency));
                 return loaded;
             }
             catch (Exception ex)
