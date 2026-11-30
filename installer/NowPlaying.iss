@@ -1,5 +1,10 @@
 #define MyAppName "Now Playing"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "0.0.0"
+#endif
+#ifndef MyFileVersion
+  #define MyFileVersion "0.0.0.0"
+#endif
 #define MyAppPublisher "Now Playing"
 #define MyAppExeName "NowPlaying.exe"
 #define MyAppId "{{8F1C9A9E-6F62-4C7B-9F10-6A0D8F7B2C41}"
@@ -30,10 +35,10 @@ CloseApplications=no
 RestartApplications=no
 AllowNoIcons=yes
 SetupLogging=yes
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion={#MyFileVersion}
 VersionInfoDescription={#MyAppName} installer
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyFileVersion}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

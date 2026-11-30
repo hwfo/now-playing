@@ -16,8 +16,6 @@ namespace NowPlaying
         public const int DwmwaBorderColor = 34;
         public const int DwmwcpRound = 2;
 
-        public const int AttachParentProcess = -1;
-
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool ReleaseCapture();
@@ -31,10 +29,6 @@ namespace NowPlaying
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool DestroyIcon(IntPtr hIcon);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool AttachConsole(int processId);
 
         public static void EnableDarkTitleBar(IntPtr handle)
         {

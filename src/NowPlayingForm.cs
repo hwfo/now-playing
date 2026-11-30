@@ -19,7 +19,6 @@ namespace NowPlaying
         private readonly TransportButton _playPauseButton;
         private readonly TransportButton _nextButton;
         private readonly PinButton _pinButton;
-        private readonly IconButton _closeButton;
         private readonly IconButton _settingsButton;
         private readonly ToolTip _toolTip;
         private TrackInfo _info;
@@ -65,7 +64,7 @@ namespace NowPlaying
             _title = new TextBlock
             {
                 Location = new Point(162, 16),
-                Size = new Size(208, 46),
+                Size = new Size(208, 52),
                 Font = Theme.TitleFont,
                 ForeColor = Theme.Text,
                 MaxLines = 2
@@ -73,7 +72,7 @@ namespace NowPlaying
 
             _artist = new TextBlock
             {
-                Location = new Point(162, 64),
+                Location = new Point(162, 70),
                 Size = new Size(208, 22),
                 Font = Theme.ArtistFont,
                 ForeColor = Theme.Accent,
@@ -82,7 +81,7 @@ namespace NowPlaying
 
             _album = new TextBlock
             {
-                Location = new Point(162, 88),
+                Location = new Point(162, 94),
                 Size = new Size(208, 20),
                 Font = Theme.SmallFont,
                 ForeColor = Theme.Muted,
@@ -91,7 +90,7 @@ namespace NowPlaying
 
             _status = new TextBlock
             {
-                Location = new Point(274, 116),
+                Location = new Point(274, 122),
                 Size = new Size(100, 18),
                 Font = Theme.TinyFont,
                 ForeColor = Theme.Faint,
@@ -106,7 +105,7 @@ namespace NowPlaying
 
             _previousButton = new TransportButton
             {
-                Location = new Point(162, 110),
+                Location = new Point(162, 116),
                 Size = new Size(30, 30),
                 Action = TransportAction.Previous
             };
@@ -114,7 +113,7 @@ namespace NowPlaying
 
             _playPauseButton = new TransportButton
             {
-                Location = new Point(198, 110),
+                Location = new Point(198, 116),
                 Size = new Size(30, 30),
                 Action = TransportAction.PlayPause
             };
@@ -122,7 +121,7 @@ namespace NowPlaying
 
             _nextButton = new TransportButton
             {
-                Location = new Point(234, 110),
+                Location = new Point(234, 116),
                 Size = new Size(30, 30),
                 Action = TransportAction.Next
             };
@@ -135,15 +134,6 @@ namespace NowPlaying
                 Pinned = _pinned
             };
             _pinButton.Click += delegate { Pinned = !Pinned; };
-
-            _closeButton = new IconButton
-            {
-                Location = new Point(382, 8),
-                Size = new Size(18, 18),
-                Text = "\u00D7",
-                Font = new Font("Segoe UI", 11f, FontStyle.Regular, GraphicsUnit.Point)
-            };
-            _closeButton.Click += delegate { HideCard(); };
 
             _settingsButton = new IconButton
             {
@@ -168,7 +158,6 @@ namespace NowPlaying
             Controls.Add(_playPauseButton);
             Controls.Add(_nextButton);
             Controls.Add(_pinButton);
-            Controls.Add(_closeButton);
             Controls.Add(_settingsButton);
 
             _toolTip = new ToolTip();
@@ -176,7 +165,6 @@ namespace NowPlaying
             _toolTip.SetToolTip(_playPauseButton, "Play / pause");
             _toolTip.SetToolTip(_nextButton, "Next track");
             _toolTip.SetToolTip(_pinButton, _pinned ? "Always on top: on" : "Always on top");
-            _toolTip.SetToolTip(_closeButton, "Hide");
             _toolTip.SetToolTip(_settingsButton, "Settings");
             _toolTip.SetToolTip(_cover, "Album cover");
 
@@ -190,7 +178,7 @@ namespace NowPlaying
             UpdateTrack(TrackInfo.Empty());
             Deactivate += OnFormDeactivate;
             KeyDown += OnFormKeyDown;
-            SetTransparency(_config.Transparency);
+            SetOpacity(_config.Opacity);
         }
 
         public event EventHandler SettingsRequested;
@@ -357,16 +345,16 @@ namespace NowPlaying
             SavePosition();
         }
 
-        public void SetTransparency(int percent)
+        public void SetOpacity(int percent)
         {
-            _config.Transparency = Math.Max(10, Math.Min(100, percent));
+            _config.Opacity = Math.Max(0, Math.Min(100, percent));
             try
             {
-                Opacity = 1.0 - (_config.Transparency / 100.0);
+                Opacity = _config.Opacity / 100.0;
             }
             catch (Exception ex)
             {
-                Log.Write("Could not apply window transparency.", ex);
+                Log.Write("Could not apply window opacity.", ex);
             }
         }
 

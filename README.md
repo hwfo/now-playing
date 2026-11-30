@@ -25,7 +25,7 @@ The card shows the album cover, song title, artist, album, release year (when it
 - With Spotify connected, the exact release date and highest-resolution album cover come from the Spotify API.
 - In local fallback mode, release-year lookup uses Deezer's public API (on by default, no account).
 - Pin button on the card: keeps the window always on top, prevents click-away hiding, and restores it if Windows tries to minimize it.
-- Adjustable window transparency from **10% to 100%** with a live-preview slider in Settings.
+- Adjustable window opacity from **0% (invisible) to 100% (fully opaque)** with a live-preview slider in Settings.
 - Album art as the tray icon, with a pause overlay.
 - Drag the card where you want it, or let it hide when it loses focus.
 - Optional start with Windows.
@@ -53,7 +53,7 @@ To build it yourself:
 
 ```powershell
 .\build.ps1
-.\build.ps1 -Test    # also builds and runs the self-tests
+.\build.ps1 -Test    # also builds and runs the unit tests
 ```
 
 `build.ps1` is just a convenience wrapper around the project. The real build is:
@@ -63,6 +63,18 @@ dotnet publish NowPlaying.csproj -c Release
 ```
 
 The single-file output is `dist\NowPlaying.exe`.
+
+## Tests
+
+The unit tests live in `tests\NowPlaying.Tests` and use xUnit v3. They cover the OAuth/PKCE and Spotify response parsing, Deezer release-year matching, theme text helpers, settings persistence and DPAPI token storage, the media cache, logging, tray icons, UI controls, and the now-playing card's presentation logic. There are no integration tests; network, registry, and media-session access are kept out of the test project.
+
+Run all tests with:
+
+```powershell
+dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
+```
+
+Or use `.\build.ps1 -Test`, which builds and runs the test project. CI runs the tests on every push to `master` and on pull requests targeting `master`.
 
 ## Installer
 
@@ -74,11 +86,27 @@ Build a standalone Inno Setup 7 installer:
 
 Output:
 
-`dist\installer\NowPlaying-Setup-1.0.0.exe`
+`dist\installer\NowPlaying-Setup-<version>.exe`
+
+The version comes from the current git tag, not from the project file. See [Releases](#releases).
 
 The installer is per-user (no administrator rights), installs to `%LOCALAPPDATA%\Programs\NowPlaying`, creates a Start menu entry, offers a desktop shortcut, offers “Start with Windows”, stops an older running copy, and registers a standard uninstaller. Settings and the media cache under `%APPDATA%`/`%LOCALAPPDATA%` are preserved on uninstall.
 
 Windows SmartScreen will warn that the installer is from an **unknown publisher** because it is not code-signed. Click **Run anyway**.
+
+## Releases
+
+Versions are derived from git tags by [MinVer](https://github.com/adamralph/minver); do not edit a version number in the project. A normal push to `master` only runs CI. To release:
+
+1. Merge the changes you want to ship.
+2. Create and push an annotated tag, for example:
+   ```powershell
+   git tag -a v1.1.0 -m "Now Playing 1.1.0"
+   git push origin v1.1.0
+   ```
+3. The [release workflow](.github/workflows/release.yml) builds the app and installer, runs the tests, and creates the GitHub release.
+
+The tag must be valid SemVer after the `v` prefix (`v1.0.1`, `v1.1.0`, `v1.1.0-beta.1`). Builds from commits after a tag get the next pre-release version automatically (`1.0.1-alpha.0.5`), which is useful for local testing but is not a release.
 
 ## Code signing
 
@@ -108,7 +136,7 @@ You can also toggle startup from the tray menu or from **Settings**.
 - **Open Spotify** — opens the Spotify app.
 - **Exit**.
 
-Drag the card by its cover or text to move it. Press `Esc` or click the `×` to hide it.
+Drag the card by its cover or text to move it. Press `Esc`, or click the tray icon, to hide it.
 
 ## Spotify connection (recommended)
 
@@ -164,10 +192,13 @@ See [PRIVACY.md](PRIVACY.md) for the full policy.
 
 ```text
 .github/workflows/       CI and release workflows
+AGENTS.md                coding-agent build/test/release guidelines
 LICENSE                  MIT
 PRIVACY.md               privacy policy
 NowPlaying.csproj        .NET 10 WinForms project (single-file publish)
-NowPlaying.Tests.csproj  console build of the self-tests
+global.json              .NET 10 test runner configuration (Microsoft.Testing.Platform)
+NuGet.config             package sources for restore
+tests/NowPlaying.Tests/  xUnit v3 unit tests
 build.ps1                publish + optional tests
 build-installer.ps1      build the Inno Setup installer
 installer/NowPlaying.iss Inno Setup definition
@@ -185,7 +216,6 @@ src/
   UiControls.cs          small owner-drawn WinForms controls
   Theme.cs               colors, fonts, helpers
   NativeMethods.cs       Win32/DWM helpers
-  SelfTest.cs            pure-logic checks
 assets/icon.ico          application icon
 docs/now-playing.png     screenshot
 ```

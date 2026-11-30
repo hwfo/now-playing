@@ -21,7 +21,7 @@ namespace NowPlaying
         public bool UseAlbumArtTrayIcon { get; set; }
         public bool LookUpReleaseYear { get; set; }
         public bool PinWindow { get; set; }
-        public int Transparency { get; set; }
+        public int Opacity { get; set; }
         public bool FirstRunDone { get; set; }
         public int? WindowX { get; set; }
         public int? WindowY { get; set; }
@@ -40,7 +40,7 @@ namespace NowPlaying
             UseAlbumArtTrayIcon = true;
             LookUpReleaseYear = true;
             PinWindow = false;
-            Transparency = 10;
+            Opacity = 90;
             FirstRunDone = false;
         }
 
@@ -56,16 +56,21 @@ namespace NowPlaying
 
         public static AppConfig Load()
         {
+            return Load(FilePath);
+        }
+
+        internal static AppConfig Load(string path)
+        {
             try
             {
-                if (!File.Exists(FilePath)) return new AppConfig();
-                string json = File.ReadAllText(FilePath, Encoding.UTF8);
+                if (!File.Exists(path)) return new AppConfig();
+                string json = File.ReadAllText(path, Encoding.UTF8);
                 var loaded = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
                 if (loaded == null) return new AppConfig();
                 if (loaded.SpotifyClientId == null) loaded.SpotifyClientId = string.Empty;
                 if (loaded.RefreshTokenProtected == null) loaded.RefreshTokenProtected = string.Empty;
                 if (loaded.GrantedScopes == null) loaded.GrantedScopes = string.Empty;
-                loaded.Transparency = Math.Max(10, Math.Min(100, loaded.Transparency));
+                loaded.Opacity = Math.Max(0, Math.Min(100, loaded.Opacity));
                 return loaded;
             }
             catch (Exception ex)
@@ -77,13 +82,22 @@ namespace NowPlaying
 
         public void Save()
         {
+            Save(FilePath);
+        }
+
+        internal void Save(string path)
+        {
             try
             {
-                Directory.CreateDirectory(DirectoryPath);
+                string directory = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
                 string json = JsonSerializer.Serialize(this, JsonOptions);
-                string temp = FilePath + ".tmp";
+                string temp = path + ".tmp";
                 File.WriteAllText(temp, json, new UTF8Encoding(false));
-                File.Move(temp, FilePath, true);
+                File.Move(temp, path, true);
             }
             catch (Exception ex)
             {

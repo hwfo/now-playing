@@ -12,6 +12,16 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "App build failed with exit code $LASTEXITCODE" }
 }
 
+$appExe = Join-Path $root 'dist\NowPlaying.exe'
+if (-not (Test-Path $appExe)) { throw "Published app was not found at $appExe" }
+$versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($appExe)
+$appVersion = $versionInfo.ProductVersion
+if (-not [string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = ($appVersion -split '\+', 2)[0].Trim() }
+if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = $versionInfo.FileVersion }
+if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = '0.0.0' }
+$fileVersion = $versionInfo.FileVersion
+if ([string]::IsNullOrWhiteSpace($fileVersion)) { $fileVersion = '0.0.0.0' }
+
 $candidates = @(
     (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
     (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
@@ -29,7 +39,9 @@ Then rerun .\build-installer.ps1
 }
 
 Write-Host "Compiling installer with $iscc"
-& $iscc $iss
+Write-Host "App version:  $appVersion"
+Write-Host "File version: $fileVersion"
+& $iscc "/DMyAppVersion=$appVersion" "/DMyFileVersion=$fileVersion" $iss
 if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed with exit code $LASTEXITCODE" }
 
 $installer = Get-ChildItem (Join-Path $root 'dist\installer') -Filter 'NowPlaying-Setup-*.exe' |
