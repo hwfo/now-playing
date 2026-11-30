@@ -190,6 +190,7 @@ namespace NowPlaying
             UpdateTrack(TrackInfo.Empty());
             Deactivate += OnFormDeactivate;
             KeyDown += OnFormKeyDown;
+            SetTransparency(_config.Transparency);
         }
 
         public event EventHandler SettingsRequested;
@@ -354,6 +355,19 @@ namespace NowPlaying
             _pinned = _config.PinWindow;
             TopMost = _pinned;
             SavePosition();
+        }
+
+        public void SetTransparency(int percent)
+        {
+            _config.Transparency = Math.Max(0, Math.Min(100, percent));
+            try
+            {
+                Opacity = 1.0 - (_config.Transparency / 100.0);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Could not apply window transparency.", ex);
+            }
         }
 
         public void RestorePosition()

@@ -524,7 +524,8 @@ namespace NowPlaying
             _form.SuppressHide = true;
             try
             {
-                using (var settings = new SettingsForm(_config, _spotify, SettingsChanged))
+                using (var settings = new SettingsForm(_config, _spotify, SettingsChanged,
+                           delegate(int value) { _form.SetTransparency(value); }))
                 {
                     settings.ShowDialog();
                 }
@@ -550,6 +551,7 @@ namespace NowPlaying
         {
             _yearLookup.Enabled = _config.LookUpReleaseYear;
             _apiRetryUtc = DateTime.MinValue;
+            _form.SetTransparency(_config.Transparency);
 
             bool connected = _spotify.IsConnected;
             if (connected != _wasSpotifyConnected)

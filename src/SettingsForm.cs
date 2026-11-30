@@ -10,6 +10,7 @@ namespace NowPlaying
         private readonly AppConfig _config;
         private readonly SpotifyClient _spotify;
         private readonly Action _onChanged;
+        private readonly Action<int> _onTransparencyPreview;
         private readonly TextBox _clientId;
         private readonly Button _connect;
         private readonly Button _disconnect;
@@ -19,11 +20,13 @@ namespace NowPlaying
         private readonly CheckBox _startupCheck;
         private bool _loading;
 
-        public SettingsForm(AppConfig config, SpotifyClient spotify, Action onChanged)
+        public SettingsForm(AppConfig config, SpotifyClient spotify, Action onChanged,
+            Action<int> onTransparencyPreview)
         {
             _config = config;
             _spotify = spotify;
             _onChanged = onChanged;
+            _onTransparencyPreview = onTransparencyPreview;
 
             Text = "Now Playing settings";
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -31,7 +34,7 @@ namespace NowPlaying
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 574);
+            ClientSize = new Size(560, 640);
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
             TopMost = true;
@@ -142,10 +145,39 @@ namespace NowPlaying
             var separatorTwo = MakeSeparator(20, 368, 520);
             var displayHeading = MakeLabel("DISPLAY & DATA", Theme.SectionFont, Theme.Text, 20, 384, 520, 22);
 
+            var transparencyLabel = MakeLabel("Transparency", Theme.SmallFont, Theme.Text,
+                20, 414, 120, 20);
+            var transparencyValue = MakeLabel(config.Transparency + "%", Theme.SmallFont, Theme.Accent,
+                468, 414, 60, 20);
+            transparencyValue.TextAlign = ContentAlignment.MiddleRight;
+            var transparencySlider = new TrackBar
+            {
+                Location = new Point(150, 406),
+                Size = new Size(310, 42),
+                Minimum = 0,
+                Maximum = 100,
+                TickFrequency = 10,
+                SmallChange = 1,
+                LargeChange = 10,
+                Value = config.Transparency,
+                TickStyle = TickStyle.BottomRight,
+                BackColor = Theme.Background,
+                ForeColor = Theme.Text
+            };
+            var transparencyHint = MakeLabel("0% = opaque  ·  100% = invisible",
+                Theme.TinyFont, Theme.Faint, 150, 448, 300, 16);
+            transparencySlider.ValueChanged += delegate
+            {
+                if (_loading) return;
+                _config.Transparency = transparencySlider.Value;
+                transparencyValue.Text = transparencySlider.Value + "%";
+                if (_onTransparencyPreview != null) _onTransparencyPreview(transparencySlider.Value);
+            };
+
             _artCheck = new CheckBox
             {
                 Text = "Use album art as the tray icon",
-                Location = new Point(20, 414),
+                Location = new Point(20, 470),
                 Size = new Size(400, 24),
                 Checked = config.UseAlbumArtTrayIcon,
                 FlatStyle = FlatStyle.Flat,
@@ -157,7 +189,7 @@ namespace NowPlaying
             _yearCheck = new CheckBox
             {
                 Text = "Look up release year online (Deezer)",
-                Location = new Point(20, 442),
+                Location = new Point(20, 498),
                 Size = new Size(400, 24),
                 Checked = config.LookUpReleaseYear,
                 FlatStyle = FlatStyle.Flat,
@@ -169,12 +201,12 @@ namespace NowPlaying
             var privacy = MakeLabel(
                 "When enabled, the song title, artist and album are sent to deezer.com. " +
                 "No account details are shared, and results are cached.",
-                Theme.SmallFont, Theme.Faint, 40, 468, 492, 32);
+                Theme.SmallFont, Theme.Faint, 40, 524, 492, 32);
 
             _startupCheck = new CheckBox
             {
                 Text = "Start with Windows (keeps the app in the tray after sign-in)",
-                Location = new Point(20, 506),
+                Location = new Point(20, 562),
                 Size = new Size(500, 24),
                 Checked = StartupManager.IsEnabled(),
                 FlatStyle = FlatStyle.Flat,
@@ -185,11 +217,11 @@ namespace NowPlaying
             _startupCheck.CheckedChanged += StartupChanged;
 
             var closeButton = MakeButton("Close", 102, false);
-            closeButton.Location = new Point(438, 536);
+            closeButton.Location = new Point(438, 596);
             closeButton.Click += delegate { Close(); };
 
             var footer = MakeLabel("Tip: drag the small now-playing card to move it.",
-                Theme.SmallFont, Theme.Faint, 20, 546, 400, 20);
+                Theme.SmallFont, Theme.Faint, 20, 606, 400, 20);
 
             Controls.Add(heading);
             Controls.Add(subtitle);
@@ -208,6 +240,10 @@ namespace NowPlaying
             Controls.Add(premiumNote);
             Controls.Add(separatorTwo);
             Controls.Add(displayHeading);
+            Controls.Add(transparencyLabel);
+            Controls.Add(transparencyValue);
+            Controls.Add(transparencySlider);
+            Controls.Add(transparencyHint);
             Controls.Add(_artCheck);
             Controls.Add(_yearCheck);
             Controls.Add(privacy);
