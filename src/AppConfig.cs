@@ -21,6 +21,7 @@ namespace NowPlaying
         public bool UseAlbumArtTrayIcon { get; set; }
         public bool LookUpReleaseYear { get; set; }
         public bool PinWindow { get; set; }
+        public int Transparency { get; set; }
         public bool FirstRunDone { get; set; }
         public int? WindowX { get; set; }
         public int? WindowY { get; set; }
@@ -39,6 +40,7 @@ namespace NowPlaying
             UseAlbumArtTrayIcon = true;
             LookUpReleaseYear = true;
             PinWindow = false;
+            Transparency = 0;
             FirstRunDone = false;
         }
 
@@ -63,6 +65,7 @@ namespace NowPlaying
                 if (loaded.SpotifyClientId == null) loaded.SpotifyClientId = string.Empty;
                 if (loaded.RefreshTokenProtected == null) loaded.RefreshTokenProtected = string.Empty;
                 if (loaded.GrantedScopes == null) loaded.GrantedScopes = string.Empty;
+                loaded.Transparency = Math.Max(0, Math.Min(100, loaded.Transparency));
                 return loaded;
             }
             catch (Exception ex)

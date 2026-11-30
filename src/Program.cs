@@ -252,7 +252,7 @@ namespace NowPlaying
 
             var config = AppConfig.Load();
             using (var spotify = new SpotifyClient(config))
-            using (var form = new SettingsForm(config, spotify, delegate { }))
+            using (var form = new SettingsForm(config, spotify, delegate { }, delegate { }))
             {
                 form.CreateControl();
                 form.Show();
