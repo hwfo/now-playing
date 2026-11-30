@@ -359,7 +359,7 @@ namespace NowPlaying
 
         public void SetTransparency(int percent)
         {
-            _config.Transparency = Math.Max(0, Math.Min(100, percent));
+            _config.Transparency = Math.Max(10, Math.Min(100, percent));
             try
             {
                 Opacity = 1.0 - (_config.Transparency / 100.0);
