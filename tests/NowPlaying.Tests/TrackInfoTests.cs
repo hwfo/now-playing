@@ -64,5 +64,51 @@ namespace NowPlaying.Tests
             Assert.False(info.HasCover);
             Assert.InRange(info.ReadAtUtc, before, DateTime.UtcNow);
         }
+
+        [Fact]
+        public void IsSameSong_IgnoresAlbumCaseAndOuterWhitespace()
+        {
+            var fromApi = new TrackInfo
+            {
+                Title = " Game Changer ",
+                Artist = "Hysta, X-Pander",
+                Album = "Game Changer"
+            };
+            var fromDesktop = new TrackInfo
+            {
+                Title = "game changer",
+                Artist = "hysta, x-pander",
+                Album = string.Empty
+            };
+
+            Assert.True(fromApi.IsSameSong(fromDesktop));
+        }
+
+        [Fact]
+        public void IsSameSong_RejectsADifferentTitleOrArtist()
+        {
+            var playing = new TrackInfo { Title = "Game Changer", Artist = "Hysta, X-Pander" };
+
+            Assert.False(playing.IsSameSong(new TrackInfo { Title = "Partycrasher", Artist = "Hysta, X-Pander" }));
+            Assert.False(playing.IsSameSong(new TrackInfo { Title = "Game Changer", Artist = "Runeforce" }));
+        }
+
+        [Fact]
+        public void IsSameSong_AcceptsAMissingArtistOnEitherSide()
+        {
+            var withArtist = new TrackInfo { Title = "Game Changer", Artist = "Hysta, X-Pander" };
+            var withoutArtist = new TrackInfo { Title = "Game Changer", Artist = string.Empty };
+
+            Assert.True(withArtist.IsSameSong(withoutArtist));
+            Assert.True(withoutArtist.IsSameSong(withArtist));
+        }
+
+        [Fact]
+        public void IsSameSong_RejectsNull()
+        {
+            var info = new TrackInfo { Title = "Game Changer", Artist = "Hysta, X-Pander" };
+
+            Assert.False(info.IsSameSong(null));
+        }
     }
 }

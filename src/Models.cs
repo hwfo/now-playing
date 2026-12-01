@@ -37,6 +37,23 @@ namespace NowPlaying
             get { return CoverBytes != null && CoverBytes.Length > 0; }
         }
 
+        public bool IsSameSong(TrackInfo other)
+        {
+            if (other == null) return false;
+            if (!SameText(Title, other.Title)) return false;
+
+            // Windows media sessions do not always expose an artist, so the artist may only
+            // be compared when both sides have one.
+            if (string.IsNullOrWhiteSpace(Artist) || string.IsNullOrWhiteSpace(other.Artist)) return true;
+            return SameText(Artist, other.Artist);
+        }
+
+        private static bool SameText(string left, string right)
+        {
+            return string.Equals((left ?? string.Empty).Trim(), (right ?? string.Empty).Trim(),
+                StringComparison.OrdinalIgnoreCase);
+        }
+
         public static TrackInfo Empty()
         {
             return new TrackInfo
