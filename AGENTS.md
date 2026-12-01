@@ -51,6 +51,7 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Opacity is **0 = invisible, 100 = fully opaque**. The default is 90.
 - Use `DarkCheckBox` for settings checkboxes. `FlatStyle.Flat` checkboxes render invisible checkmarks on the dark theme.
 - The now-playing card intentionally has no close button. Hide it with `Esc` or the tray icon; exit from the tray menu.
+- Keep **Always on top** and **Settings** in the single top-right card menu instead of adding separate icon buttons.
 - The title block is sized for two lines (`208x52`). Re-measure the title font before reducing that height.
 - Preserve the dark theme, owner-drawn controls, and the compact card layout.
 

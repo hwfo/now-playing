@@ -18,14 +18,16 @@ namespace NowPlaying
         private readonly TransportButton _previousButton;
         private readonly TransportButton _playPauseButton;
         private readonly TransportButton _nextButton;
-        private readonly PinButton _pinButton;
-        private readonly IconButton _settingsButton;
+        private readonly IconButton _menuButton;
+        private readonly ContextMenuStrip _cardMenu;
+        private readonly ToolStripMenuItem _pinMenuItem;
         private readonly ToolTip _toolTip;
         private TrackInfo _info;
         private string _coverKey;
         private int _coverLength = -1;
         private bool _pinned;
         private bool _suppressHide;
+        private bool _menuOpen;
         private bool _positioning;
         private bool _userMoved;
         private DateTime _lastTrayClickUtc = DateTime.MinValue;
@@ -127,26 +129,34 @@ namespace NowPlaying
             };
             _nextButton.Click += delegate { Raise(NextRequested); };
 
-            _pinButton = new PinButton
+            _menuButton = new IconButton
             {
-                Location = new Point(382, 30),
-                Size = new Size(18, 18),
-                Pinned = _pinned
+                Location = new Point(376, 8),
+                Size = new Size(24, 24),
+                Text = "\u22EE",
+                Font = new Font("Segoe UI Symbol", 12f, FontStyle.Regular, GraphicsUnit.Point)
             };
-            _pinButton.Click += delegate { Pinned = !Pinned; };
+            _menuButton.Click += delegate { ShowCardMenu(); };
 
-            _settingsButton = new IconButton
+            _cardMenu = new ContextMenuStrip
             {
-                Location = new Point(382, 52),
-                Size = new Size(18, 18),
-                Text = "\u2699",
-                Font = new Font("Segoe UI Symbol", 9f, FontStyle.Regular, GraphicsUnit.Point)
+                Renderer = new DarkMenuRenderer(),
+                BackColor = Color.FromArgb(28, 28, 28),
+                ForeColor = Theme.Text,
+                Font = Theme.BodyFont,
+                ShowImageMargin = false,
+                ShowCheckMargin = true
             };
-            _settingsButton.Click += delegate
-            {
-                var handler = SettingsRequested;
-                if (handler != null) handler(this, EventArgs.Empty);
-            };
+            _pinMenuItem = new ToolStripMenuItem("Always on top");
+            _pinMenuItem.CheckOnClick = true;
+            _pinMenuItem.Checked = _pinned;
+            _pinMenuItem.Click += delegate { Pinned = _pinMenuItem.Checked; };
+            var settingsItem = new ToolStripMenuItem("Settings\u2026");
+            settingsItem.Click += delegate { Raise(SettingsRequested); };
+            _cardMenu.Items.Add(_pinMenuItem);
+            _cardMenu.Items.Add(settingsItem);
+            _cardMenu.Opening += delegate { _pinMenuItem.Checked = _pinned; };
+            _cardMenu.Closed += delegate { CardMenuClosed(); };
 
             Controls.Add(_cover);
             Controls.Add(_title);
@@ -157,15 +167,13 @@ namespace NowPlaying
             Controls.Add(_previousButton);
             Controls.Add(_playPauseButton);
             Controls.Add(_nextButton);
-            Controls.Add(_pinButton);
-            Controls.Add(_settingsButton);
+            Controls.Add(_menuButton);
 
             _toolTip = new ToolTip();
             _toolTip.SetToolTip(_previousButton, "Previous track");
             _toolTip.SetToolTip(_playPauseButton, "Play / pause");
             _toolTip.SetToolTip(_nextButton, "Next track");
-            _toolTip.SetToolTip(_pinButton, _pinned ? "Always on top: on" : "Always on top");
-            _toolTip.SetToolTip(_settingsButton, "Settings");
+            _toolTip.SetToolTip(_menuButton, "More options");
             _toolTip.SetToolTip(_cover, "Album cover");
 
             AttachDrag(this);
@@ -196,10 +204,9 @@ namespace NowPlaying
             {
                 _pinned = value;
                 TopMost = value;
-                if (_pinButton != null)
+                if (_pinMenuItem != null)
                 {
-                    _pinButton.Pinned = value;
-                    _toolTip.SetToolTip(_pinButton, value ? "Always on top: on" : "Always on top");
+                    _pinMenuItem.Checked = value;
                 }
                 _config.PinWindow = value;
                 _config.Save();
@@ -230,6 +237,32 @@ namespace NowPlaying
             TopMost = _pinned;
             BringToFront();
             Activate();
+        }
+
+        private void ShowCardMenu()
+        {
+            _menuOpen = true;
+            _pinMenuItem.Checked = _pinned;
+            _cardMenu.Show(_menuButton, new Point(0, _menuButton.Height), ToolStripDropDownDirection.BelowLeft);
+        }
+
+        private void CardMenuClosed()
+        {
+            _menuOpen = false;
+            if (IsDisposed || Disposing || _pinned || _suppressHide || Form.ActiveForm == this) return;
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    if (!IsDisposed && !_pinned && !_suppressHide && Form.ActiveForm != this)
+                    {
+                        HideCard();
+                    }
+                }));
+            }
+            catch
+            {
+            }
         }
 
         public void HideCard()
@@ -479,6 +512,7 @@ namespace NowPlaying
         {
             if (disposing)
             {
+                _cardMenu.Dispose();
                 _toolTip.Dispose();
                 _cover.Dispose();
             }
@@ -487,7 +521,7 @@ namespace NowPlaying
 
         private void OnFormDeactivate(object sender, EventArgs e)
         {
-            if (_pinned || _suppressHide) return;
+            if (_pinned || _suppressHide || _menuOpen) return;
             if ((DateTime.UtcNow - _lastTrayClickUtc).TotalMilliseconds < 450) return;
 
             BeginInvoke(new Action(delegate
@@ -522,7 +556,7 @@ namespace NowPlaying
 
         private void AttachDrag(Control control)
         {
-            if (!(control is IconButton) && !(control is TransportButton) && !(control is PinButton))
+            if (!(control is IconButton) && !(control is TransportButton))
             {
                 control.MouseDown += DragMouseDown;
             }

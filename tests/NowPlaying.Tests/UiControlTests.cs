@@ -77,19 +77,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void PinButton_ExposesPinnedState()
-        {
-            using (var button = new PinButton())
-            {
-                Assert.False(button.Pinned);
-
-                button.Pinned = true;
-
-                Assert.True(button.Pinned);
-            }
-        }
-
-        [Fact]
         public void TextBlock_HasExpectedDefaults()
         {
             using (var block = new TextBlock())
