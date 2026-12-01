@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Windows.Media.Control;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -69,7 +70,7 @@ namespace NowPlaying
                 }
                 catch (Exception ex)
                 {
-                    Log.Write("Could not read playback status.", ex);
+                    Log.Warning(ex, "Could not read playback status");
                 }
 
                 try
@@ -87,7 +88,7 @@ namespace NowPlaying
                 }
                 catch (Exception ex)
                 {
-                    Log.Write("Could not read playback timeline.", ex);
+                    Log.Warning(ex, "Could not read playback timeline");
                 }
 
                 string key = info.Key;
@@ -103,7 +104,7 @@ namespace NowPlaying
                         }
                         catch (Exception ex)
                         {
-                            Log.Write("Could not read the album cover.", ex);
+                            Log.Warning(ex, "Could not read the album cover");
                         }
                     }
                 }
@@ -113,7 +114,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not read the Windows media session.", ex);
+                Log.Warning(ex, "Could not read the Windows media session");
                 return TrackInfo.Empty();
             }
         }
@@ -127,7 +128,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not toggle Spotify playback.", ex);
+                Log.Warning(ex, "Could not toggle Spotify playback");
                 return false;
             }
         }
@@ -141,7 +142,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not skip to the next Spotify track.", ex);
+                Log.Warning(ex, "Could not skip to the next Spotify track");
                 return false;
             }
         }
@@ -155,7 +156,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not skip to the previous Spotify track.", ex);
+                Log.Warning(ex, "Could not skip to the previous Spotify track");
                 return false;
             }
         }

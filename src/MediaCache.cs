@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -183,7 +184,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not load the media cache.", ex);
+                Log.Warning(ex, "Could not load the media cache");
             }
         }
 
@@ -200,7 +201,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not save the media cache.", ex);
+                Log.Warning(ex, "Could not save the media cache");
             }
         }
 
@@ -234,7 +235,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not trim the media cache.", ex);
+                Log.Warning(ex, "Could not trim the media cache");
             }
         }
 
@@ -269,7 +270,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not cache an album cover.", ex);
+                Log.Warning(ex, "Could not cache an album cover");
                 return false;
             }
         }

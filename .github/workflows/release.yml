@@ -23,14 +23,14 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Install Inno Setup
-        run: choco install innosetup --yes --no-progress
+      - name: Publish app
+        run: dotnet publish NowPlaying.csproj -c Release
 
-      - name: Build app and run tests
-        run: .\build.ps1 -Test
+      - name: Run unit tests
+        run: dotnet test --project tests/NowPlaying.Tests/NowPlaying.Tests.csproj -c Release
 
       - name: Build installer
-        run: .\build-installer.ps1 -SkipBuild
+        run: dotnet build NowPlaying.csproj -c Release -t:BuildInstaller
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v6
@@ -43,14 +43,11 @@ jobs:
 
       - name: Create GitHub release
         if: startsWith(github.ref, 'refs/tags/')
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $files = @()
-          $files += (Get-ChildItem dist/installer/NowPlaying-Setup-*.exe).FullName
-          $files += (Resolve-Path dist/NowPlaying.exe).Path
-          $files += (Resolve-Path dist/installer/SHA256SUMS.txt).Path
-          gh release create $env:GITHUB_REF_NAME @files `
-            --title "Now Playing $env:GITHUB_REF_NAME" `
-            --generate-notes
+        uses: softprops/action-gh-release@v3
+        with:
+          name: Now Playing ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/NowPlaying.exe
+            dist/installer/NowPlaying-Setup-*.exe
+            dist/installer/SHA256SUMS.txt

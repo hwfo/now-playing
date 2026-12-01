@@ -255,7 +255,7 @@ namespace NowPlaying.Tests
             string summary = AppConfig.ConfigSummary();
 
             Assert.Contains(AppConfig.FilePath, summary);
-            Assert.Contains(Log.FilePath, summary);
+            Assert.Contains(Logging.DirectoryPath, summary);
             Assert.Contains(Environment.NewLine, summary);
         }
 

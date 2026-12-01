@@ -7,6 +7,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>NowPlaying</AssemblyName>
     <RootNamespace>NowPlaying</RootNamespace>
     <Product>Now Playing</Product>
@@ -49,5 +50,45 @@
 
   <ItemGroup>
     <PackageReference Include="MinVer" Version="6.0.0" PrivateAssets="All" />
+    <PackageReference Include="Serilog" Version="4.4.1" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
   </ItemGroup>
+
+  <Target Name="BuildInstaller" DependsOnTargets="MinVer">
+    <PropertyGroup>
+      <InstallerAppPath>$(MSBuildProjectDirectory)\dist\NowPlaying.exe</InstallerAppPath>
+      <InstallerScriptPath>$(MSBuildProjectDirectory)\installer\NowPlaying.iss</InstallerScriptPath>
+      <InstallerOutputDirectory>$(MSBuildProjectDirectory)\dist\installer</InstallerOutputDirectory>
+      <InstallerFileName>NowPlaying-Setup-$(Version).exe</InstallerFileName>
+      <InstallerSetupPath>$(InstallerOutputDirectory)\$(InstallerFileName)</InstallerSetupPath>
+      <IsccPath Condition="'$(IsccPath)' == '' AND Exists('$(LOCALAPPDATA)\Programs\Inno Setup 7\ISCC.exe')">$(LOCALAPPDATA)\Programs\Inno Setup 7\ISCC.exe</IsccPath>
+      <IsccPath Condition="'$(IsccPath)' == '' AND Exists('$(LOCALAPPDATA)\Programs\Inno Setup 6\ISCC.exe')">$(LOCALAPPDATA)\Programs\Inno Setup 6\ISCC.exe</IsccPath>
+      <IsccPath Condition="'$(IsccPath)' == '' AND Exists('$(ProgramFiles)\Inno Setup 7\ISCC.exe')">$(ProgramFiles)\Inno Setup 7\ISCC.exe</IsccPath>
+      <IsccPath Condition="'$(IsccPath)' == '' AND Exists('$(ProgramFiles)\Inno Setup 6\ISCC.exe')">$(ProgramFiles)\Inno Setup 6\ISCC.exe</IsccPath>
+      <IsccPath Condition="'$(IsccPath)' == '' AND Exists('C:\Program Files (x86)\Inno Setup 7\ISCC.exe')">C:\Program Files (x86)\Inno Setup 7\ISCC.exe</IsccPath>
+      <IsccPath Condition="'$(IsccPath)' == '' AND Exists('C:\Program Files (x86)\Inno Setup 6\ISCC.exe')">C:\Program Files (x86)\Inno Setup 6\ISCC.exe</IsccPath>
+    </PropertyGroup>
+
+    <Error Condition="!Exists('$(InstallerAppPath)')"
+           Text="The published app was not found at $(InstallerAppPath). Run: dotnet publish NowPlaying.csproj -c Release" />
+    <Error Condition="'$(IsccPath)' == ''"
+           Text="Inno Setup was not found. Install it with: winget install JRSoftware.InnoSetup.7 -e --scope user" />
+
+    <MakeDir Directories="$(InstallerOutputDirectory)" />
+    <Exec Command="&quot;$(IsccPath)&quot; /DMyAppVersion=$(Version) /DMyFileVersion=$(FileVersion) &quot;$(InstallerScriptPath)&quot;" />
+    <Error Condition="!Exists('$(InstallerSetupPath)')"
+           Text="The installer was not produced at $(InstallerSetupPath)." />
+
+    <GetFileHash Files="$(InstallerSetupPath)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="InstallerHashItems" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(InstallerOutputDirectory)\SHA256SUMS.txt"
+                      Lines="@(InstallerHashItems->'%(FileHash)  $(InstallerFileName)')"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true"
+                      Encoding="ASCII" />
+
+    <Message Importance="high" Text="Installer: $(InstallerSetupPath)" />
+    <Message Importance="high" Text="SHA256:    @(InstallerHashItems->'%(FileHash)')" />
+  </Target>
 </Project>

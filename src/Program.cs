@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Windows.Forms;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -14,6 +15,19 @@ namespace NowPlaying
 
         [STAThread]
         private static void Main(string[] args)
+        {
+            Logging.Initialize();
+            try
+            {
+                MainCore(args);
+            }
+            finally
+            {
+                Logging.Shutdown();
+            }
+        }
+
+        private static void MainCore(string[] args)
         {
             int previewIndex = Array.IndexOf(args, "--preview");
             if (previewIndex >= 0)
@@ -64,11 +78,11 @@ namespace NowPlaying
 
                 Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
                 {
-                    Log.Write("Unhandled UI exception.", e.Exception);
+                    Log.Fatal(e.Exception, "Unhandled UI exception");
                 };
                 AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
                 {
-                    Log.Write("Unhandled application exception.", e.ExceptionObject as Exception);
+                    Log.Fatal(e.ExceptionObject as Exception, "Unhandled application exception");
                 };
 
                 bool show = Array.IndexOf(args, "--show") >= 0;

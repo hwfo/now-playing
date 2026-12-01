@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Windows.Forms;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -388,7 +389,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not apply window opacity.", ex);
+                Log.Error(ex, "Could not apply window opacity");
             }
         }
 
@@ -608,7 +609,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not decode the album cover.", ex);
+                Log.Warning(ex, "Could not decode the album cover");
                 return null;
             }
         }

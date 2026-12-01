@@ -1,6 +1,7 @@
 using System;
 using Microsoft.Win32;
 using System.Windows.Forms;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -21,7 +22,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not read the Windows startup entry.", ex);
+                Log.Error(ex, "Could not read the Windows startup entry");
                 return false;
             }
         }
@@ -46,7 +47,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not update the Windows startup entry.", ex);
+                Log.Error(ex, "Could not update the Windows startup entry");
                 throw;
             }
         }
