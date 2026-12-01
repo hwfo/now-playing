@@ -13,6 +13,15 @@ using System.Threading.Tasks;
 
 namespace NowPlaying
 {
+    internal enum PlayerCommandOutcome
+    {
+        Accepted,
+        PremiumRequired,
+        NoActiveDevice,
+        RateLimited,
+        Rejected
+    }
+
     internal sealed class SpotifyClient : IDisposable
     {
         internal const string RedirectUri = "http://127.0.0.1:8765/callback";
@@ -222,25 +231,25 @@ namespace NowPlaying
             return null;
         }
 
-        public Task<bool> TogglePlayPauseAsync(bool isPlaying)
+        public Task<PlayerCommandOutcome> TogglePlayPauseAsync(bool isPlaying)
         {
             return SendPlayerCommandAsync(HttpMethod.Put, isPlaying ? "pause" : "play");
         }
 
-        public Task<bool> SkipNextAsync()
+        public Task<PlayerCommandOutcome> SkipNextAsync()
         {
             return SendPlayerCommandAsync(HttpMethod.Post, "next");
         }
 
-        public Task<bool> SkipPreviousAsync()
+        public Task<PlayerCommandOutcome> SkipPreviousAsync()
         {
             return SendPlayerCommandAsync(HttpMethod.Post, "previous");
         }
 
-        private async Task<bool> SendPlayerCommandAsync(HttpMethod method, string action)
+        private async Task<PlayerCommandOutcome> SendPlayerCommandAsync(HttpMethod method, string action)
         {
-            if (!IsConnected) return false;
-            if (DateTime.UtcNow < _rateLimitedUntil) return false;
+            if (!IsConnected) return PlayerCommandOutcome.Rejected;
+            if (DateTime.UtcNow < _rateLimitedUntil) return PlayerCommandOutcome.RateLimited;
 
             try
             {
@@ -268,30 +277,21 @@ namespace NowPlaying
                             if ((int)response.StatusCode == 429)
                             {
                                 ApplyRateLimit(response);
-                                return false;
+                                Log.Write("Spotify rate limited the " + action + " command.");
+                                return PlayerCommandOutcome.RateLimited;
                             }
 
-                            if (response.StatusCode == HttpStatusCode.Forbidden)
+                            PlayerCommandOutcome outcome = ClassifyPlayerCommand(response.StatusCode);
+                            if (outcome == PlayerCommandOutcome.Accepted)
                             {
-                                Log.Write("Spotify refused the playback command. Playback control requires Spotify Premium.");
-                                return false;
+                                ResetRateLimit();
+                                return outcome;
                             }
 
-                            if (response.StatusCode == HttpStatusCode.NotFound)
-                            {
-                                Log.Write("Spotify has no active playback device for that command.");
-                                return false;
-                            }
-
-                            if (!response.IsSuccessStatusCode)
-                            {
-                                Log.Write("Spotify returned HTTP " + (int)response.StatusCode +
-                                          " for the " + action + " command.");
-                                return false;
-                            }
-
-                            ResetRateLimit();
-                            return true;
+                            Log.Write("Spotify returned HTTP " + (int)response.StatusCode + " for the " +
+                                      action + " command: " + await ReadCommandErrorAsync(response) +
+                                      " (" + outcome + ").");
+                            return outcome;
                         }
                     }
                 }
@@ -301,7 +301,61 @@ namespace NowPlaying
                 Log.Write("Spotify playback command failed.", ex);
             }
 
-            return false;
+            return PlayerCommandOutcome.Rejected;
+        }
+
+        internal static PlayerCommandOutcome ClassifyPlayerCommand(HttpStatusCode status)
+        {
+            int code = (int)status;
+            if (code >= 200 && code < 300) return PlayerCommandOutcome.Accepted;
+            switch (code)
+            {
+                case 403:
+                    return PlayerCommandOutcome.PremiumRequired;
+                case 404:
+                    return PlayerCommandOutcome.NoActiveDevice;
+                case 429:
+                    return PlayerCommandOutcome.RateLimited;
+                default:
+                    return PlayerCommandOutcome.Rejected;
+            }
+        }
+
+        private static async Task<string> ReadCommandErrorAsync(HttpResponseMessage response)
+        {
+            try
+            {
+                string json = await response.Content.ReadAsStringAsync();
+                if (string.IsNullOrWhiteSpace(json)) return "no details";
+
+                using (JsonDocument document = JsonDocument.Parse(json))
+                {
+                    JsonElement root = document.RootElement;
+                    if (root.ValueKind == JsonValueKind.Object &&
+                        root.TryGetProperty("error", out JsonElement error))
+                    {
+                        if (error.ValueKind == JsonValueKind.Object)
+                        {
+                            string message = ReadString(error, "message");
+                            string reason = ReadString(error, "reason");
+                            if (!string.IsNullOrEmpty(message) && !string.IsNullOrEmpty(reason))
+                            {
+                                return message + " (" + reason + ")";
+                            }
+                            if (!string.IsNullOrEmpty(message)) return message;
+                            if (!string.IsNullOrEmpty(reason)) return reason;
+                        }
+                        else if (error.ValueKind == JsonValueKind.String)
+                        {
+                            return error.GetString() ?? "no details";
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return "no details";
         }
 
         private async Task<byte[]> GetCoverAsync(string url)

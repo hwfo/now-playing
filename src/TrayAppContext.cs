@@ -33,6 +33,7 @@ namespace NowPlaying
         private DateTime _lastEventPollUtc = DateTime.MinValue;
         private bool _transportBusy;
         private bool _wasSpotifyConnected;
+        private bool _apiGapHeld;
 
         private enum TransportCommand
         {
@@ -263,24 +264,25 @@ namespace NowPlaying
             _transportBusy = true;
             try
             {
-                bool accepted;
+                PlayerCommandOutcome outcome;
                 if (_spotify.IsConnected)
                 {
                     switch (command)
                     {
                         case TransportCommand.Previous:
-                            accepted = await _spotify.SkipPreviousAsync();
+                            outcome = await _spotify.SkipPreviousAsync();
                             break;
                         case TransportCommand.Next:
-                            accepted = await _spotify.SkipNextAsync();
+                            outcome = await _spotify.SkipNextAsync();
                             break;
                         default:
-                            accepted = await _spotify.TogglePlayPauseAsync(_lastInfo != null && _lastInfo.IsPlaying);
+                            outcome = await _spotify.TogglePlayPauseAsync(_lastInfo != null && _lastInfo.IsPlaying);
                             break;
                     }
                 }
                 else
                 {
+                    bool accepted;
                     switch (command)
                     {
                         case TransportCommand.Previous:
@@ -293,14 +295,14 @@ namespace NowPlaying
                             accepted = await _reader.TogglePlayPauseAsync();
                             break;
                     }
+                    outcome = accepted ? PlayerCommandOutcome.Accepted : PlayerCommandOutcome.Rejected;
                 }
 
-                if (!accepted)
+                if (outcome != PlayerCommandOutcome.Accepted)
                 {
-                    Log.Write("Spotify did not accept a transport command.");
+                    Log.Write("A transport command was not accepted (" + outcome + ").");
                     _notifyIcon.BalloonTipTitle = "Spotify playback control";
-                    _notifyIcon.BalloonTipText =
-                        "That command was rejected. Playback control needs Spotify Premium and an active device.";
+                    _notifyIcon.BalloonTipText = DescribeTransportFailure(outcome);
                     _notifyIcon.BalloonTipIcon = ToolTipIcon.Warning;
                     _notifyIcon.ShowBalloonTip(4000);
                 }
@@ -314,6 +316,22 @@ namespace NowPlaying
             {
                 _transportBusy = false;
                 BeginPoll();
+            }
+        }
+
+        private static string DescribeTransportFailure(PlayerCommandOutcome outcome)
+        {
+            switch (outcome)
+            {
+                case PlayerCommandOutcome.PremiumRequired:
+                    return "Spotify refused the command. Playback control requires Spotify Premium. " +
+                           "If you have Premium, reconnect Spotify in Settings so it grants the control permission.";
+                case PlayerCommandOutcome.NoActiveDevice:
+                    return "Spotify has no active device right now. Start playback in Spotify, then try again.";
+                case PlayerCommandOutcome.RateLimited:
+                    return "Spotify is limiting requests. Try again in a minute.";
+                default:
+                    return "Spotify did not accept the command. Try again.";
             }
         }
 
@@ -353,7 +371,19 @@ namespace NowPlaying
                                 : "API UNAVAILABLE";
                         }
                     }
-                    _apiRetryUtc = DateTime.MinValue;
+                    else
+                    {
+                        _apiRetryUtc = DateTime.MinValue;
+                        if (info.HasSession)
+                        {
+                            _apiGapHeld = false;
+                        }
+                        else if (_lastInfo != null && _lastInfo.HasSession)
+                        {
+                            TrackInfo held = await HoldAcrossApiGapAsync();
+                            if (held != null) info = held;
+                        }
+                    }
                 }
                 else
                 {
@@ -403,6 +433,37 @@ namespace NowPlaying
             finally
             {
                 _polling = false;
+            }
+        }
+
+        private async Task<TrackInfo> HoldAcrossApiGapAsync()
+        {
+            try
+            {
+                TrackInfo local = await _reader.ReadAsync();
+                if (local == null || !local.HasSession || !local.IsPlaying) return null;
+                if (!local.IsSameSong(_lastInfo)) return null;
+
+                // Spotify sometimes reports no playback for a while even though audio is still
+                // running (seen with the web player). Keep the last frame so the card and the
+                // transport buttons do not blank out during the gap.
+                if (!_apiGapHeld)
+                {
+                    _apiGapHeld = true;
+                    Log.Write("Spotify reported no playback while the desktop session was still " +
+                              "playing; keeping the current track on the card.");
+                }
+
+                TrackInfo held = _lastInfo;
+                held.IsPlaying = true;
+                if (local.Progress > 0 && local.Progress < 1) held.Progress = local.Progress;
+                held.ReadAtUtc = DateTime.UtcNow;
+                return held;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Could not confirm desktop playback during an API gap.", ex);
+                return null;
             }
         }
 
