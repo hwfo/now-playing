@@ -11,6 +11,8 @@ namespace NowPlaying
         public const int WmSysCommand = 0x0112;
         public const int ScMinimize = 0xF020;
 
+        public const int WsExTopmost = 0x00000008;
+
         public const int DwmwaUseImmersiveDarkMode = 20;
         public const int DwmwaWindowCornerPreference = 33;
         public const int DwmwaBorderColor = 34;
