@@ -81,14 +81,14 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Form_HasNoCloseButton()
+        public void Form_HasSingleMenuButton()
         {
             using (var form = new NowPlayingForm(Config()))
             {
                 IconButton[] buttons = form.Controls.OfType<IconButton>().ToArray();
 
                 Assert.Single(buttons);
-                Assert.Equal("\u2699", buttons[0].Text);
+                Assert.Equal("\u22EE", buttons[0].Text);
             }
         }
 

@@ -24,7 +24,7 @@ The card shows the album cover, song title, artist, album, release year (when it
 - Previous, play/pause, and next buttons, using Spotify's own playback controls.
 - With Spotify connected, the exact release date and highest-resolution album cover come from the Spotify API.
 - In local fallback mode, release-year lookup uses Deezer's public API (on by default, no account).
-- Pin button on the card: keeps the window always on top, prevents click-away hiding, and restores it if Windows tries to minimize it.
+- Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; **Settings** opens the settings dialog.
 - Adjustable window opacity from **0% (invisible) to 100% (fully opaque)** with a live-preview slider in Settings.
 - Album art as the tray icon, with a pause overlay.
 - Drag the card where you want it, or let it hide when it loses focus.
@@ -47,7 +47,7 @@ The quickest path is the prebuilt single executable:
 
 Or download the latest installer from [Releases](https://github.com/hwfo/now-playing/releases).
 
-Click the tray icon once to show the card, click it again to hide it. Right-click for the menu. The card has previous, play/pause, and next buttons; they are disabled when Spotify reports that the action is not available. The pin button at the top right keeps the card always on top and stops it from being minimized or auto-hidden.
+Click the tray icon once to show the card, click it again to hide it. Right-click for the tray menu. The card has previous, play/pause, and next buttons; they are disabled when Spotify reports that the action is not available. The top-right menu contains **Always on top** and **Settings**.
 
 To build it yourself:
 
