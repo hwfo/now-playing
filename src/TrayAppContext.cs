@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -44,13 +45,13 @@ namespace NowPlaying
 
         public TrayAppContext(bool showOnStart, bool openSettings)
         {
-            Log.Write("Starting tray app (show=" + showOnStart + ", settings=" + openSettings + ")");
+            Log.Information("Starting tray app (show={ShowOnStart}, settings={OpenSettings})", showOnStart, openSettings);
             _config = AppConfig.Load();
             _cache = new MediaCache();
             _reader = new MediaSessionReader();
             _spotify = new SpotifyClient(_config, _cache);
             _wasSpotifyConnected = _spotify.IsConnected;
-            Log.Write("Metadata source: " + (_spotify.IsConnected ? "Spotify Web API" : "Windows media session"));
+            Log.Information("Metadata source: {Source}", _spotify.IsConnected ? "Spotify Web API" : "Windows media session");
             _yearLookup = new ReleaseYearLookup { Enabled = _config.LookUpReleaseYear };
             _form = new NowPlayingForm(_config);
             var formHandle = _form.Handle; // create the window handle so second-instance signals work while hidden
@@ -238,7 +239,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not deliver the show signal.", ex);
+                Log.Error(ex, "Could not deliver the show signal");
             }
         }
 
@@ -300,7 +301,7 @@ namespace NowPlaying
 
                 if (outcome != PlayerCommandOutcome.Accepted)
                 {
-                    Log.Write("A transport command was not accepted (" + outcome + ").");
+                    Log.Warning("A transport command was not accepted ({Outcome})", outcome);
                     _notifyIcon.BalloonTipTitle = "Spotify playback control";
                     _notifyIcon.BalloonTipText = DescribeTransportFailure(outcome);
                     _notifyIcon.BalloonTipIcon = ToolTipIcon.Warning;
@@ -310,7 +311,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("A transport command failed.", ex);
+                Log.Error(ex, "A transport command failed");
             }
             finally
             {
@@ -407,8 +408,8 @@ namespace NowPlaying
                     _lastInfo.Key != info.Key ||
                     !string.Equals(_lastInfo.Source, info.Source, StringComparison.Ordinal))
                 {
-                    Log.Write("Now showing [" + (string.IsNullOrEmpty(info.Source) ? "none" : info.Source) +
-                              "] " + info.Title + " \u2014 " + info.Artist);
+                    Log.Information("Now showing [{Source}] {Title} \u2014 {Artist}",
+                        string.IsNullOrEmpty(info.Source) ? "none" : info.Source, info.Title, info.Artist);
                 }
 
                 if (info.HasSession && string.Equals(info.Source, "local", StringComparison.Ordinal))
@@ -428,7 +429,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Polling the media session failed.", ex);
+                Log.Error(ex, "Polling the media session failed");
             }
             finally
             {
@@ -450,8 +451,8 @@ namespace NowPlaying
                 if (!_apiGapHeld)
                 {
                     _apiGapHeld = true;
-                    Log.Write("Spotify reported no playback while the desktop session was still " +
-                              "playing; keeping the current track on the card.");
+                    Log.Information("Spotify reported no playback while the desktop session was still playing; " +
+                                    "keeping the current track on the card");
                 }
 
                 TrackInfo held = _lastInfo;
@@ -462,7 +463,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not confirm desktop playback during an API gap.", ex);
+                Log.Warning(ex, "Could not confirm desktop playback during an API gap");
                 return null;
             }
         }
@@ -531,7 +532,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not create the album-art tray icon.", ex);
+                Log.Error(ex, "Could not create the album-art tray icon");
             }
 
             if (icon != null) SetTrayIcon(icon, key);
@@ -593,7 +594,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Settings dialog failed.", ex);
+                Log.Error(ex, "Settings dialog failed");
                 MessageBox.Show("Could not open settings.\n\n" + ex.Message,
                     "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -621,8 +622,8 @@ namespace NowPlaying
                 _lastInfo = TrackInfo.Empty();
                 _form.UpdateTrack(_lastInfo);
                 UpdateTray(_lastInfo);
-                Log.Write("Metadata source changed to: " +
-                          (connected ? "Spotify Web API" : "Windows media session"));
+                Log.Information("Metadata source changed to: {Source}",
+                    connected ? "Spotify Web API" : "Windows media session");
             }
 
             RefreshMenuChecks();
@@ -664,7 +665,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Error while shutting down.", ex);
+                Log.Error(ex, "Error while shutting down");
             }
             Application.Exit();
         }

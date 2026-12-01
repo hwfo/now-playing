@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -194,7 +195,7 @@ namespace NowPlaying
 
                             if (!response.IsSuccessStatusCode)
                             {
-                                Log.Write("Spotify returned HTTP " + (int)response.StatusCode + " for playback state.");
+                                Log.Warning("Spotify returned HTTP {StatusCode} for playback state", (int)response.StatusCode);
                                 return null;
                             }
 
@@ -225,7 +226,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Spotify currently-playing request failed.", ex);
+                Log.Warning(ex, "Spotify currently-playing request failed");
             }
 
             return null;
@@ -277,7 +278,7 @@ namespace NowPlaying
                             if ((int)response.StatusCode == 429)
                             {
                                 ApplyRateLimit(response);
-                                Log.Write("Spotify rate limited the " + action + " command.");
+                                Log.Warning("Spotify rate limited the {Command} command", action);
                                 return PlayerCommandOutcome.RateLimited;
                             }
 
@@ -288,9 +289,8 @@ namespace NowPlaying
                                 return outcome;
                             }
 
-                            Log.Write("Spotify returned HTTP " + (int)response.StatusCode + " for the " +
-                                      action + " command: " + await ReadCommandErrorAsync(response) +
-                                      " (" + outcome + ").");
+                            Log.Warning("Spotify returned HTTP {StatusCode} for the {Command} command: {Detail} ({Outcome})",
+                                (int)response.StatusCode, action, await ReadCommandErrorAsync(response), outcome);
                             return outcome;
                         }
                     }
@@ -298,7 +298,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Spotify playback command failed.", ex);
+                Log.Error(ex, "Spotify playback command failed");
             }
 
             return PlayerCommandOutcome.Rejected;
@@ -386,7 +386,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not download the Spotify cover.", ex);
+                Log.Warning(ex, "Could not download the Spotify cover");
                 return null;
             }
         }
@@ -411,7 +411,7 @@ namespace NowPlaying
             seconds = Math.Max(60, Math.Min(300, seconds));
             _rateLimitedUntil = DateTime.UtcNow.AddSeconds(seconds);
             _rateLimitBackoffSeconds = Math.Min(300, Math.Max(60, _rateLimitBackoffSeconds * 2));
-            Log.Write("Spotify rate limit reached; backing off for " + seconds + " seconds.");
+            Log.Warning("Spotify rate limit reached; backing off for {Seconds} seconds", seconds);
         }
 
         private void ResetRateLimit()

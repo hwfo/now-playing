@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -95,7 +96,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Release-year lookup failed.", ex);
+                Log.Warning(ex, "Release-year lookup failed");
                 Cache(key, null, TimeSpan.FromMinutes(5));
                 return null;
             }

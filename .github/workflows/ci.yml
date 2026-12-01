@@ -24,11 +24,8 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Restore tests
-        run: dotnet restore tests/NowPlaying.Tests/NowPlaying.Tests.csproj
-
       - name: Run unit tests
-        run: dotnet test --project tests/NowPlaying.Tests/NowPlaying.Tests.csproj -c Release --no-restore
+        run: dotnet test --project tests/NowPlaying.Tests/NowPlaying.Tests.csproj -c Release
 
   build:
     needs: test
@@ -43,12 +40,6 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-
-      - name: Restore app
-        run: dotnet restore NowPlaying.csproj -r win-x64
-
-      - name: Build app
-        run: dotnet build NowPlaying.csproj -c Release --no-restore
 
       - name: Publish single-file app
         run: dotnet publish NowPlaying.csproj -c Release

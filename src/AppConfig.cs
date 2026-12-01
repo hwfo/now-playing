@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -75,7 +76,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not read settings; using defaults.", ex);
+                Log.Warning(ex, "Could not read settings; using defaults");
                 return new AppConfig();
             }
         }
@@ -101,7 +102,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not save settings.", ex);
+                Log.Error(ex, "Could not save settings");
             }
         }
 
@@ -116,7 +117,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Write("Could not decrypt the Spotify refresh token.", ex);
+                Log.Warning(ex, "Could not decrypt the Spotify refresh token");
                 return null;
             }
         }
@@ -144,7 +145,7 @@ namespace NowPlaying
         public static string ConfigSummary()
         {
             return "Settings: " + FilePath + Environment.NewLine +
-                   "Log: " + Log.FilePath;
+                   "Logs: " + Logging.DirectoryPath;
         }
     }
 }

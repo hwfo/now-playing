@@ -41,8 +41,8 @@ The card shows the album cover, song title, artist, album, release year (when it
 
 The quickest path is the prebuilt single executable:
 
-```powershell
-.\dist\NowPlaying.exe
+```cmd
+dist\NowPlaying.exe
 ```
 
 Or download the latest installer from [Releases](https://github.com/hwfo/now-playing/releases).
@@ -51,14 +51,7 @@ Click the tray icon once to show the card, click it again to hide it. Right-clic
 
 To build it yourself:
 
-```powershell
-.\build.ps1
-.\build.ps1 -Test    # also builds and runs the unit tests
-```
-
-`build.ps1` is just a convenience wrapper around the project. The real build is:
-
-```powershell
+```cmd
 dotnet publish NowPlaying.csproj -c Release
 ```
 
@@ -70,23 +63,24 @@ The unit tests live in `tests\NowPlaying.Tests` and use xUnit v3. They cover the
 
 Run all tests with:
 
-```powershell
+```cmd
 dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 ```
 
-Or use `.\build.ps1 -Test`, which builds and runs the test project. CI runs the tests on every push to `master` and on pull requests targeting `master`.
+CI runs the tests on every push to `master` and on pull requests targeting `master`.
 
 ## Installer
 
-Build a standalone Inno Setup 7 installer:
+Build a standalone Inno Setup installer (Inno Setup 7 or 6 must be installed locally; GitHub's Windows runners already include it):
 
-```powershell
-.\build-installer.ps1
+```cmd
+dotnet publish NowPlaying.csproj -c Release
+dotnet build NowPlaying.csproj -t:BuildInstaller
 ```
 
 Output:
 
-`dist\installer\NowPlaying-Setup-<version>.exe`
+`dist\installer\NowPlaying-Setup-<version>.exe` plus `dist\installer\SHA256SUMS.txt`
 
 The version comes from the current git tag, not from the project file. See [Releases](#releases).
 
@@ -100,7 +94,7 @@ Versions are derived from git tags by [MinVer](https://github.com/adamralph/minv
 
 1. Merge the changes you want to ship.
 2. Create and push an annotated tag, for example:
-   ```powershell
+   ```cmd
    git tag -a v1.1.0 -m "Now Playing 1.1.0"
    git push origin v1.1.0
    ```
@@ -111,18 +105,6 @@ The tag must be valid SemVer after the `v` prefix (`v1.0.1`, `v1.1.0`, `v1.1.0-b
 ## Code signing
 
 Builds are currently unsigned. Windows SmartScreen may show an “Unknown publisher” warning; click **Run anyway**. Removing that warning requires a trusted code-signing certificate; self-signed certificates do not satisfy SmartScreen.
-
-## Manual install for sign-in startup
-
-```powershell
-.\install.ps1
-```
-
-This copies the executable to `%LOCALAPPDATA%\Programs\NowPlaying`, creates a Start menu shortcut, adds a per-user Windows startup entry, and launches it. No administrator rights are needed.
-
-Use `.\install.ps1 -Uninstall` to remove the installed copy and startup entry. Your settings in `%APPDATA%\NowPlaying` are intentionally kept.
-
-You can also toggle startup from the tray menu or from **Settings**.
 
 ## The tray menu
 
@@ -196,13 +178,10 @@ AGENTS.md                coding-agent build/test/release guidelines
 LICENSE                  MIT
 PRIVACY.md               privacy policy
 NowPlaying.csproj        .NET 10 WinForms project (single-file publish)
-global.json              .NET 10 test runner configuration (Microsoft.Testing.Platform)
+global.json              .NET 10 test runner opt-in (Microsoft.Testing.Platform, no SDK pin)
 NuGet.config             package sources for restore
 tests/NowPlaying.Tests/  xUnit v3 unit tests
-build.ps1                publish + optional tests
-build-installer.ps1      build the Inno Setup installer
 installer/NowPlaying.iss Inno Setup definition
-install.ps1              per-user portable install and startup entry
 src/
   Program.cs             startup, single instance, preview diagnostics
   TrayAppContext.cs      tray icon, menu, polling
@@ -249,10 +228,10 @@ In Spotify-connected mode the year comes directly from the album's release date.
 Port `8765` must be free and the redirect URI in the Spotify app must exactly match `http://127.0.0.1:8765/callback`. Close anything else using that port and try again.
 
 **App does not start with Windows**
-Open **Settings** and toggle **Start with Windows**, or run `install.ps1`. The startup entry is per-user under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NowPlaying`.
+Open **Settings** and toggle **Start with Windows**. The startup entry is per-user under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NowPlaying`.
 
 **Logs**
-`%APPDATA%\NowPlaying\nowplaying.log` contains error details. Configuration is in `%APPDATA%\NowPlaying\config.json`.
+Each day gets its own file, `%APPDATA%\NowPlaying\nowplaying-YYYYMMDD.log`, and the last seven days are kept. Lines carry a timestamp, a level (`INF`, `WRN`, `ERR`, `FTL`) and a message; exceptions and stack traces follow the line that reported them. Configuration is in `%APPDATA%\NowPlaying\config.json`.
 
 ## Notes
 

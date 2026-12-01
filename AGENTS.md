@@ -14,21 +14,18 @@ This file describes how coding agents should work in this repository.
 
 ## Build and test
 
-```powershell
-.\build.ps1 -Test          # publish the app and run all unit tests
-.\build-installer.ps1      # build the app and installer
-.\build-installer.ps1 -SkipBuild
-```
+There are no build scripts; use the `dotnet` CLI.
 
-Useful test-only command:
-
-```powershell
+```cmd
+dotnet publish NowPlaying.csproj -c Release
 dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 ```
 
-- `build.ps1` stops a running `NowPlaying` process and deletes `dist`, `bin`, and `obj` before building.
-- The test project is xUnit v3 on Microsoft.Testing.Platform. `global.json` configures the runner.
-- Keep the build at zero warnings.
+- Stop a running `NowPlaying` process before publishing, or the single-file executable cannot be replaced.
+- Build the installer after publishing with `dotnet build NowPlaying.csproj -c Release -t:BuildInstaller`.
+- CI and release workflows use actions for checkout, SDK setup, artifacts and the GitHub release, plus single `dotnet` commands for publish/test/installer. Do not add shell scripts or `shell:` overrides.
+- The test project is xUnit v3 on Microsoft.Testing.Platform. `global.json` opts into that runner and deliberately does not pin an SDK version.
+- Warnings are errors (`TreatWarningsAsErrors` is on in both projects), so the build fails on any warning.
 
 ## Test rules
 
@@ -43,7 +40,7 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Versions come from Git tags via MinVer. Do **not** hardcode a release version in `NowPlaying.csproj` or `installer/NowPlaying.iss`; the `0.0.0` value in the installer is only a fallback for manual compiler runs.
 - To release, tag a commit with `vMAJOR.MINOR.PATCH` (for example `v1.1.0`). Do not bump versions on every push to `master`.
 - Builds between tags get a development version such as `1.0.1-alpha.0.5`.
-- The installer reads its version from the published exe. Keep `build-installer.ps1` as the single place that passes the version to Inno Setup.
+- The `BuildInstaller` MSBuild target passes the MinVer version to Inno Setup. Keep it the single place that sets the installer version.
 - Release builds need the full Git history and tags. Keep `fetch-depth: 0` in CI/release checkouts.
 
 ## UI rules
@@ -58,6 +55,7 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 ## Installer and sandbox notes
 
 - The installer is per-user, installs under `%LOCALAPPDATA%\Programs\NowPlaying`, and preserves settings/cache on uninstall.
+- `BuildInstaller` needs Inno Setup 7 or 6 installed locally; it looks for `ISCC.exe` in the usual per-user and Program Files locations. GitHub's Windows runners already include Inno Setup 6, so CI needs no install step.
 - Artifacts are unsigned unless a signing workflow is explicitly added. Do not claim a build is signed when it is not.
 - In DSH (or any low-integrity workspace sandbox), files created in the repo inherit a Low integrity label. Running the installer or app directly from the repo can then fail with access denied for `%TEMP%` or `%APPDATA%`. Copy the artifact to a normal folder such as Downloads/Desktop, or run the installed copy. Do not weaken app permissions to work around this.
 - Build output (`dist/`) is generated and is ignored by Git.
