@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Xunit;
 
@@ -9,6 +10,12 @@ namespace NowPlaying.Tests
 {
     public sealed class NowPlayingFormTests
     {
+        private const int GwlExStyle = -20;
+        private const int WsExTopmost = 0x00000008;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
         private static AppConfig Config()
         {
             return new AppConfig
@@ -46,6 +53,31 @@ namespace NowPlaying.Tests
                 CanSkipNext = true,
                 CanSkipPrevious = false
             };
+        }
+
+        [Fact]
+        public void PinnedAtStartupSetsTopMostWindowStyle()
+        {
+            AppConfig config = Config();
+            config.PinWindow = true;
+
+            using (var form = new NowPlayingForm(config))
+            {
+                int exStyle = GetWindowLong(form.Handle, GwlExStyle);
+
+                Assert.NotEqual(0, exStyle & WsExTopmost);
+            }
+        }
+
+        [Fact]
+        public void UnpinnedAtStartupDoesNotSetTopMostWindowStyle()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                int exStyle = GetWindowLong(form.Handle, GwlExStyle);
+
+                Assert.Equal(0, exStyle & WsExTopmost);
+            }
         }
 
         [Fact]

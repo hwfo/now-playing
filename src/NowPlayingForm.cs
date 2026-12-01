@@ -227,6 +227,7 @@ namespace NowPlaying
                 else PositionNearTray();
                 Show();
             }
+            TopMost = _pinned;
             BringToFront();
             Activate();
         }
@@ -390,6 +391,10 @@ namespace NowPlaying
             {
                 var parameters = base.CreateParams;
                 parameters.ClassStyle |= 0x00020000; // CS_DROPSHADOW
+                if (_pinned)
+                {
+                    parameters.ExStyle |= NativeMethods.WsExTopmost;
+                }
                 return parameters;
             }
         }
