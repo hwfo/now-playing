@@ -270,6 +270,41 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public void RestorePosition_KeepsASavedPositionOnScreen()
+        {
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            AppConfig config = Config();
+            config.WindowX = area.Left + 40;
+            config.WindowY = area.Top + 40;
+
+            using (var form = new NowPlayingForm(config))
+            {
+                form.RestorePosition();
+
+                Assert.Equal(area.Left + 40, form.Left);
+                Assert.Equal(area.Top + 40, form.Top);
+            }
+        }
+
+        [Fact]
+        public void RestorePosition_ReplacesASavedPositionThatIsOffScreen()
+        {
+            AppConfig config = Config();
+            config.WindowX = 50000;
+            config.WindowY = 50000;
+
+            using (var form = new NowPlayingForm(config))
+            {
+                form.RestorePosition();
+
+                Rectangle virtualScreen = SystemInformation.VirtualScreen;
+                Rectangle visible = Rectangle.Intersect(virtualScreen, form.Bounds);
+                Assert.True(visible.Width * visible.Height >= form.Width * form.Height / 2,
+                    "card was placed at " + form.Location + " and is not visible on " + virtualScreen);
+            }
+        }
+
+        [Fact]
         public void ConstructorHonorsPinAndSuppressHideSettings()
         {
             AppConfig config = Config();
