@@ -397,7 +397,7 @@ namespace NowPlaying
             if (_config.WindowX.HasValue && _config.WindowY.HasValue)
             {
                 var rectangle = new Rectangle(_config.WindowX.Value, _config.WindowY.Value, Width, Height);
-                if (SystemInformation.VirtualScreen.IntersectsWith(rectangle))
+                if (IsMostlyOnScreen(rectangle))
                 {
                     _positioning = true;
                     Location = new Point(_config.WindowX.Value, _config.WindowY.Value);
@@ -406,6 +406,13 @@ namespace NowPlaying
                 }
             }
             PositionNearTray();
+        }
+
+        private static bool IsMostlyOnScreen(Rectangle rectangle)
+        {
+            Rectangle visible = Rectangle.Intersect(SystemInformation.VirtualScreen, rectangle);
+            if (visible.Width <= 0 || visible.Height <= 0) return false;
+            return visible.Width * visible.Height >= rectangle.Width * rectangle.Height / 2;
         }
 
         public void PositionNearTray()
