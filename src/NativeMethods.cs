@@ -13,10 +13,18 @@ namespace NowPlaying
 
         public const int WsExTopmost = 0x00000008;
 
+        public const int GwlExStyle = -20;
+        public const int HwndTopMost = -1;
+        public const uint SwpNoSize = 0x0001;
+        public const uint SwpNoMove = 0x0002;
+        public const uint SwpNoActivate = 0x0010;
+
         public const int DwmwaUseImmersiveDarkMode = 20;
         public const int DwmwaWindowCornerPreference = 33;
         public const int DwmwaBorderColor = 34;
         public const int DwmwcpRound = 2;
+        public const int DwmwcpDoNotRound = 1;
+        public const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -32,11 +40,41 @@ namespace NowPlaying
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+            int x, int y, int cx, int cy, uint flags);
+
+        public static bool HasTopMostStyle(IntPtr handle)
+        {
+            return (GetWindowLong(handle, GwlExStyle) & WsExTopmost) != 0;
+        }
+
+        // Sets the topmost band directly. Setting Form.TopMost again is a no-op while the
+        // property still reads true, so this is what actually restores a dropped style.
+        public static void ApplyTopMost(IntPtr handle)
+        {
+            SetWindowPos(handle, (IntPtr)HwndTopMost, 0, 0, 0, 0,
+                SwpNoMove | SwpNoSize | SwpNoActivate);
+        }
+
         public static void EnableDarkTitleBar(IntPtr handle)
         {
             TrySetDwm(handle, DwmwaUseImmersiveDarkMode, 1);
             TrySetDwm(handle, DwmwaWindowCornerPreference, DwmwcpRound);
             TrySetDwm(handle, DwmwaBorderColor, ColorTranslator.ToWin32(Theme.Border));
+        }
+
+        // The card clips itself to a rounded region and paints its own border, so the DWM frame
+        // has to stay out of the way. A rounded DWM frame draws its own smaller corner and border
+        // on top of the region, which leaves a second, misaligned corner floating outside the card.
+        public static void UseCustomWindowShape(IntPtr handle)
+        {
+            TrySetDwm(handle, DwmwaWindowCornerPreference, DwmwcpDoNotRound);
+            TrySetDwm(handle, DwmwaBorderColor, DwmwaColorNone);
         }
 
         private static void TrySetDwm(IntPtr handle, int attribute, int value)

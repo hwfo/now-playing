@@ -203,12 +203,15 @@ namespace NowPlaying
             get { return _pinned; }
             set
             {
+                bool changed = _pinned != value;
                 _pinned = value;
                 TopMost = value;
+                if (value) EnsureTopMost();
                 if (_pinMenuItem != null)
                 {
                     _pinMenuItem.Checked = value;
                 }
+                if (!changed) return;
                 _config.PinWindow = value;
                 _config.Save();
             }
@@ -236,8 +239,21 @@ namespace NowPlaying
                 Show();
             }
             TopMost = _pinned;
+            EnsureTopMost();
             BringToFront();
             Activate();
+            Log.Information("Showing the card (pinned={Pinned})", _pinned);
+        }
+
+        // Windows can drop the topmost window style, for example when the app is started by
+        // Windows at sign-in. Control.TopMost ignores a repeated assignment while the property
+        // still reads true, so the style has to be checked and re-applied directly instead.
+        public void EnsureTopMost()
+        {
+            if (!_pinned || !IsHandleCreated) return;
+            if (NativeMethods.HasTopMostStyle(Handle)) return;
+            Log.Information("The card lost its always-on-top window style; restoring it");
+            NativeMethods.ApplyTopMost(Handle);
         }
 
         private void ShowCardMenu()
@@ -269,6 +285,7 @@ namespace NowPlaying
         public void HideCard()
         {
             SavePosition();
+            if (Visible) Log.Information("Hiding the card (pinned={Pinned})", _pinned);
             Hide();
         }
 
@@ -377,6 +394,7 @@ namespace NowPlaying
         {
             _pinned = _config.PinWindow;
             TopMost = _pinned;
+            EnsureTopMost();
             SavePosition();
         }
 
@@ -426,12 +444,13 @@ namespace NowPlaying
             _positioning = false;
         }
 
+        // The card does not use CS_DROPSHADOW: the system shadow is drawn a few pixels behind
+        // the window, so it reads as a second panel peeking out from under the card.
         protected override CreateParams CreateParams
         {
             get
             {
                 var parameters = base.CreateParams;
-                parameters.ClassStyle |= 0x00020000; // CS_DROPSHADOW
                 if (_pinned)
                 {
                     parameters.ExStyle |= NativeMethods.WsExTopmost;
@@ -454,7 +473,7 @@ namespace NowPlaying
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            NativeMethods.EnableDarkTitleBar(Handle);
+            NativeMethods.UseCustomWindowShape(Handle);
             ApplyRegion();
         }
 
@@ -477,6 +496,7 @@ namespace NowPlaying
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
+            if (Visible && _pinned) EnsureTopMost();
             var handler = VisibilityChanged;
             if (handler != null) handler(this, EventArgs.Empty);
         }

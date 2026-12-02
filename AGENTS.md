@@ -49,6 +49,7 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Use `DarkCheckBox` for settings checkboxes. `FlatStyle.Flat` checkboxes render invisible checkmarks on the dark theme.
 - The now-playing card intentionally has no close button. Hide it with `Esc` or the tray icon; exit from the tray menu.
 - Keep **Always on top** and **Settings** in the single top-right card menu instead of adding separate icon buttons.
+- A pinned card must come back after a restart: `TrayAppContext.ShouldShowCardAtStartup` shows it at startup, and `NowPlayingForm.EnsureTopMost` re-asserts the `WS_EX_TOPMOST` window style. Do not rely on assigning `Form.TopMost` again — it is a no-op while the property already reads `true`.
 - The title block is sized for two lines (`208x52`). Re-measure the title font before reducing that height.
 - Preserve the dark theme, owner-drawn controls, and the compact card layout.
 
@@ -57,7 +58,7 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - The installer is per-user, installs under `%LOCALAPPDATA%\Programs\NowPlaying`, and preserves settings/cache on uninstall.
 - `BuildInstaller` needs Inno Setup 7 or 6 installed locally; it looks for `ISCC.exe` in the usual per-user and Program Files locations. GitHub's Windows runners already include Inno Setup 6, so CI needs no install step.
 - Artifacts are unsigned unless a signing workflow is explicitly added. Do not claim a build is signed when it is not.
-- In DSH (or any low-integrity workspace sandbox), files created in the repo inherit a Low integrity label. Running the installer or app directly from the repo can then fail with access denied for `%TEMP%` or `%APPDATA%`. Copy the artifact to a normal folder such as Downloads/Desktop, or run the installed copy. Do not weaken app permissions to work around this.
+- In DSH (or any low-integrity workspace sandbox), the sandbox labels the workspace directory itself with an inheritable Low integrity label. Every file created under it inherits that label, including files built later by a normal-integrity process, so `dist\` artifacts are Low even outside a sandboxed run. Running the installer or app directly from the repo can then fail with access denied for `%TEMP%` or `%APPDATA%`. Copy the artifact to a normal folder such as Downloads/Desktop (a copy outside the labeled tree gets a normal label), publish with `-o` outside the repo, or run the installed copy. Do not weaken app permissions to work around this.
 - Build output (`dist/`) is generated and is ignored by Git.
 
 ## NuGet
