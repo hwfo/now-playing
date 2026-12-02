@@ -12,9 +12,30 @@ namespace NowPlaying.Tests
     {
         private const int GwlExStyle = -20;
         private const int WsExTopmost = 0x00000008;
+        private const int HwndNotTopMost = -2;
+        private const uint SwpNoSize = 0x0001;
+        private const uint SwpNoMove = 0x0002;
+        private const uint SwpNoActivate = 0x0010;
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+            int x, int y, int cx, int cy, uint flags);
+
+        private static bool IsTopMost(IntPtr handle)
+        {
+            return (GetWindowLong(handle, GwlExStyle) & WsExTopmost) != 0;
+        }
+
+        private static void DropTopMost(IntPtr handle)
+        {
+            Assert.True(SetWindowPos(handle, (IntPtr)HwndNotTopMost, 0, 0, 0, 0,
+                SwpNoMove | SwpNoSize | SwpNoActivate));
+            Assert.False(IsTopMost(handle));
+        }
 
         private static AppConfig Config()
         {
@@ -77,6 +98,57 @@ namespace NowPlaying.Tests
                 int exStyle = GetWindowLong(form.Handle, GwlExStyle);
 
                 Assert.Equal(0, exStyle & WsExTopmost);
+            }
+        }
+
+        [Fact]
+        public void EnsureTopMostRestoresAStyleWindowsDropped()
+        {
+            AppConfig config = Config();
+            config.PinWindow = true;
+
+            using (var form = new NowPlayingForm(config))
+            {
+                IntPtr handle = form.Handle;
+                DropTopMost(handle);
+
+                // Control.TopMost has not noticed the external change, so assigning it again
+                // would be a no-op. EnsureTopMost is what brings the card back to the top.
+                Assert.True(form.TopMost);
+
+                form.EnsureTopMost();
+
+                Assert.True(IsTopMost(handle));
+            }
+        }
+
+        [Fact]
+        public void EnablingAnAlreadyPinnedCardRestoresADroppedStyle()
+        {
+            AppConfig config = Config();
+            config.PinWindow = true;
+
+            using (var form = new NowPlayingForm(config))
+            {
+                IntPtr handle = form.Handle;
+                DropTopMost(handle);
+
+                form.Pinned = true;
+
+                Assert.True(IsTopMost(handle));
+            }
+        }
+
+        [Fact]
+        public void EnsureTopMostDoesNotPinAnUnpinnedCard()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                IntPtr handle = form.Handle;
+
+                form.EnsureTopMost();
+
+                Assert.False(IsTopMost(handle));
             }
         }
 

@@ -24,11 +24,11 @@ The card shows the album cover, song title, artist, album, release year (when it
 - Previous, play/pause, and next buttons, using Spotify's own playback controls.
 - With Spotify connected, the exact release date and highest-resolution album cover come from the Spotify API.
 - In local fallback mode, release-year lookup uses Deezer's public API (on by default, no account).
-- Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; **Settings** opens the settings dialog.
+- Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; a pinned card is also shown again and kept on top when the app starts; **Settings** opens the settings dialog.
 - Adjustable window opacity from **0% (invisible) to 100% (fully opaque)** with a live-preview slider in Settings.
 - Album art as the tray icon, with a pause overlay.
 - Drag the card where you want it, or let it hide when it loses focus.
-- Optional start with Windows.
+- Optional start with Windows. A card that is pinned with **Always on top** is restored on screen at sign-in; an unpinned card starts quietly in the tray.
 - Single instance: launching it again just brings the card back.
 
 ## Requirements
@@ -229,6 +229,9 @@ Port `8765` must be free and the redirect URI in the Spotify app must exactly ma
 
 **App does not start with Windows**
 Open **Settings** and toggle **Start with Windows**. The startup entry is per-user under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NowPlaying`.
+
+**The card is missing after sign-in**
+By design the app starts quietly in the tray after sign-in unless the card is pinned. Tick **Always on top** in the card menu; a pinned card is restored on screen at the next sign-in and is kept above other windows. If the card was shown at sign-in and then covered or hidden, the log (`%APPDATA%\NowPlaying`) records when it was shown, hidden, and when a lost topmost style was restored.
 
 **Logs**
 Each day gets its own file, `%APPDATA%\NowPlaying\nowplaying-YYYYMMDD.log`, and the last seven days are kept. Lines carry a timestamp, a level (`INF`, `WRN`, `ERR`, `FTL`) and a message; exceptions and stack traces follow the line that reported them. Configuration is in `%APPDATA%\NowPlaying\config.json`.

@@ -189,7 +189,11 @@ namespace NowPlaying
             };
 
             _timer = new Timer { Interval = 5000 };
-            _timer.Tick += delegate { BeginPoll(); };
+            _timer.Tick += delegate
+            {
+                _form.EnsureTopMost();
+                BeginPoll();
+            };
             _timer.Start();
             if (!_form.Visible) _timer.Interval = 10000;
 
@@ -201,10 +205,11 @@ namespace NowPlaying
             {
                 _config.FirstRunDone = true;
                 _config.Save();
-                ShowCardFromTray();
             }
-            else if (showOnStart)
+
+            if (ShouldShowCardAtStartup(_config, showOnStart))
             {
+                Log.Information("Restoring the card at startup (pinned={Pinned})", _config.PinWindow);
                 ShowCardFromTray();
             }
 
@@ -257,6 +262,15 @@ namespace NowPlaying
         private void BeginPoll()
         {
             var ignored = PollAsync();
+        }
+
+        // The first run introduces the card. Later runs restore it when asked to or when it is
+        // pinned: "Always on top" is meaningless if the card is left hidden after sign-in.
+        internal static bool ShouldShowCardAtStartup(AppConfig config, bool showOnStart)
+        {
+            if (config == null) return false;
+            if (!config.FirstRunDone) return true;
+            return showOnStart || config.PinWindow;
         }
 
         private async void RunTransport(TransportCommand command)
@@ -640,10 +654,12 @@ namespace NowPlaying
 
         private void DisplaySettingsChanged(object sender, EventArgs e)
         {
-            if (!_form.Visible && !_form.IsDisposed)
+            if (_form.IsDisposed) return;
+            if (!_form.Visible)
             {
                 _form.PositionNearTray();
             }
+            _form.EnsureTopMost();
         }
 
         private void ExitApp()
