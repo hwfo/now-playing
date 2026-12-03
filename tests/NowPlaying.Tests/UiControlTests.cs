@@ -123,6 +123,56 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public void DarkSegmentedControl_ClampsSelectionAndRaisesChange()
+        {
+            using (var control = new DarkSegmentedControl
+                   {
+                       Options = new[] { "One", "Two", "Three" }
+                   })
+            {
+                int changes = 0;
+                control.SelectedIndexChanged += delegate { changes++; };
+
+                control.SelectedIndex = 2;
+                Assert.Equal(2, control.SelectedIndex);
+
+                control.SelectedIndex = 99;
+                Assert.Equal(2, control.SelectedIndex);
+
+                control.SelectedIndex = -5;
+                Assert.Equal(0, control.SelectedIndex);
+                Assert.Equal(2, changes);
+            }
+        }
+
+        [Fact]
+        public void DarkSegmentedControl_RendersTheSelectedSegment()
+        {
+            using (var control = new DarkSegmentedControl
+                   {
+                       Size = new Size(300, 30),
+                       Options = new[] { "One", "Two", "Three" }
+                   })
+            using (var firstImage = new Bitmap(300, 30))
+            using (var lastImage = new Bitmap(300, 30))
+            {
+                control.CreateControl();
+
+                control.SelectedIndex = 0;
+                control.DrawToBitmap(firstImage, new Rectangle(0, 0, 300, 30));
+
+                control.SelectedIndex = 2;
+                control.DrawToBitmap(lastImage, new Rectangle(0, 0, 300, 30));
+
+                Color first = firstImage.GetPixel(20, 15);
+                Color last = lastImage.GetPixel(20, 15);
+                Assert.NotEqual(first, last);
+                Assert.True(first.G > first.R);
+                Assert.True(first.G > first.B);
+            }
+        }
+
+        [Fact]
         public void TrayIconFactory_CreatesDefaultIcon()
         {
             using (Icon icon = TrayIconFactory.CreateDefault())

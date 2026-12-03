@@ -7,6 +7,18 @@ namespace NowPlaying
 {
     internal sealed class SettingsForm : Form
     {
+        private static readonly MetadataSource[] SourceOrder =
+        {
+            MetadataSource.Auto,
+            MetadataSource.Local
+        };
+
+        private static readonly string[] SourceLabels =
+        {
+            "Spotify API",
+            "Local session"
+        };
+
         private readonly AppConfig _config;
         private readonly SpotifyClient _spotify;
         private readonly Action _onChanged;
@@ -15,6 +27,7 @@ namespace NowPlaying
         private readonly Button _connect;
         private readonly Button _disconnect;
         private readonly Label _status;
+        private readonly DarkSegmentedControl _sourcePicker;
         private readonly CheckBox _artCheck;
         private readonly CheckBox _yearCheck;
         private readonly CheckBox _startupCheck;
@@ -23,6 +36,7 @@ namespace NowPlaying
         public SettingsForm(AppConfig config, SpotifyClient spotify, Action onChanged,
             Action<int> onOpacityPreview)
         {
+            _loading = true;
             _config = config;
             _spotify = spotify;
             _onChanged = onChanged;
@@ -34,7 +48,7 @@ namespace NowPlaying
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 640);
+            ClientSize = new Size(560, 680);
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
             TopMost = true;
@@ -130,31 +144,40 @@ namespace NowPlaying
             _disconnect.Enabled = _spotify.IsConnected;
             _disconnect.Click += DisconnectClicked;
 
-            _status = MakeLabel(
-                _spotify.NeedsReconnect
-                    ? "Read-only \u00B7 reconnect for controls"
-                    : (_spotify.IsConnected ? "Connected \u00B7 web + phone" : "Not connected."),
-                Theme.SmallFont,
-                _spotify.NeedsReconnect ? Color.FromArgb(230, 190, 90) :
-                    (_spotify.IsConnected ? Theme.Accent : Theme.Muted),
+            _status = MakeLabel(ConnectionStatusText(), Theme.SmallFont, ConnectionStatusColor(),
                 286, 329, 254, 20);
 
             var premiumNote = MakeLabel("Playback controls require Spotify Premium.",
                 Theme.TinyFont, Theme.Faint, 20, 354, 320, 16);
 
             var separatorTwo = MakeSeparator(20, 368, 520);
-            var displayHeading = MakeLabel("DISPLAY & DATA", Theme.SectionFont, Theme.Text, 20, 384, 520, 22);
+            var displayHeading = MakeLabel("SOURCE & DISPLAY", Theme.SectionFont, Theme.Text, 20, 384, 140, 22);
+
+            _sourcePicker = new DarkSegmentedControl
+            {
+                Location = new Point(166, 380),
+                Size = new Size(374, 30),
+                Options = SourceLabels,
+                AccessibleName = "Now-playing source"
+            };
+            int sourceIndex = Array.IndexOf(SourceOrder, config.PreferredSource);
+            _sourcePicker.SelectedIndex = sourceIndex >= 0 ? sourceIndex : 0;
+            _sourcePicker.SelectedIndexChanged += SourceChanged;
+
+            var sourceHint = MakeLabel(
+                "Spotify API while connected. Local session: no API requests, connection kept.",
+                Theme.SmallFont, Theme.Faint, 20, 418, 520, 18);
 
             var opacityLabel = MakeLabel("Opacity", Theme.SmallFont, Theme.Text,
-                20, 414, 120, 20);
+                20, 448, 120, 20);
             int initialOpacity = Math.Max(0, Math.Min(100, config.Opacity));
             config.Opacity = initialOpacity;
             var opacityValue = MakeLabel(initialOpacity + "%", Theme.SmallFont, Theme.Accent,
-                468, 414, 60, 20);
+                468, 448, 60, 20);
             opacityValue.TextAlign = ContentAlignment.MiddleRight;
             var opacitySlider = new TrackBar
             {
-                Location = new Point(150, 406),
+                Location = new Point(150, 440),
                 Size = new Size(310, 42),
                 Minimum = 0,
                 Maximum = 100,
@@ -167,7 +190,7 @@ namespace NowPlaying
                 ForeColor = Theme.Text
             };
             var opacityHint = MakeLabel("0% = invisible  ·  100% = fully opaque",
-                Theme.TinyFont, Theme.Faint, 150, 448, 300, 16);
+                Theme.TinyFont, Theme.Faint, 150, 482, 300, 16);
             opacitySlider.ValueChanged += delegate
             {
                 if (_loading) return;
@@ -179,7 +202,7 @@ namespace NowPlaying
             _artCheck = new DarkCheckBox
             {
                 Text = "Use album art as the tray icon",
-                Location = new Point(20, 470),
+                Location = new Point(20, 506),
                 Size = new Size(400, 24),
                 Checked = config.UseAlbumArtTrayIcon
             };
@@ -187,7 +210,7 @@ namespace NowPlaying
             _yearCheck = new DarkCheckBox
             {
                 Text = "Look up release year online (Deezer)",
-                Location = new Point(20, 498),
+                Location = new Point(20, 534),
                 Size = new Size(400, 24),
                 Checked = config.LookUpReleaseYear
             };
@@ -195,23 +218,23 @@ namespace NowPlaying
             var privacy = MakeLabel(
                 "When enabled, the song title, artist and album are sent to deezer.com. " +
                 "No account details are shared, and results are cached.",
-                Theme.SmallFont, Theme.Faint, 40, 524, 492, 32);
+                Theme.SmallFont, Theme.Faint, 40, 560, 492, 32);
 
             _startupCheck = new DarkCheckBox
             {
                 Text = "Start with Windows (keeps the app in the tray after sign-in)",
-                Location = new Point(20, 562),
+                Location = new Point(20, 598),
                 Size = new Size(500, 24),
                 Checked = StartupManager.IsEnabled()
             };
             _startupCheck.CheckedChanged += StartupChanged;
 
             var closeButton = MakeButton("Close", 102, false);
-            closeButton.Location = new Point(438, 596);
+            closeButton.Location = new Point(438, 632);
             closeButton.Click += delegate { Close(); };
 
             var footer = MakeLabel("Tip: drag the small now-playing card to move it.",
-                Theme.SmallFont, Theme.Faint, 20, 606, 400, 20);
+                Theme.SmallFont, Theme.Faint, 20, 642, 400, 20);
 
             Controls.Add(heading);
             Controls.Add(subtitle);
@@ -230,6 +253,8 @@ namespace NowPlaying
             Controls.Add(premiumNote);
             Controls.Add(separatorTwo);
             Controls.Add(displayHeading);
+            Controls.Add(_sourcePicker);
+            Controls.Add(sourceHint);
             Controls.Add(opacityLabel);
             Controls.Add(opacityValue);
             Controls.Add(opacitySlider);
@@ -259,6 +284,8 @@ namespace NowPlaying
             _config.UseAlbumArtTrayIcon = _artCheck.Checked;
             _config.LookUpReleaseYear = _yearCheck.Checked;
             _config.SpotifyClientId = _clientId.Text.Trim();
+            var source = _sourcePicker.SelectedIndex;
+            if (source >= 0 && source < SourceOrder.Length) _config.PreferredSource = SourceOrder[source];
             _config.Save();
             if (_onChanged != null) _onChanged();
             base.OnFormClosing(e);
@@ -270,6 +297,7 @@ namespace NowPlaying
             _connect.Enabled = false;
             _disconnect.Enabled = false;
             _clientId.Enabled = false;
+            _sourcePicker.Enabled = false;
             _status.Text = "Waiting for Spotify login in your browser\u2026";
             _status.ForeColor = Theme.Muted;
 
@@ -278,10 +306,7 @@ namespace NowPlaying
                 await _spotify.ConnectAsync(_clientId.Text.Trim());
                 if (IsDisposed) return;
                 _clientId.Text = _config.SpotifyClientId;
-                _status.Text = _spotify.NeedsReconnect
-                    ? "Read-only \u00B7 reconnect for controls"
-                    : "Connected \u00B7 web + phone";
-                _status.ForeColor = _spotify.NeedsReconnect ? Color.FromArgb(230, 190, 90) : Theme.Accent;
+                UpdateConnectionStatus();
                 _disconnect.Enabled = true;
                 if (_onChanged != null) _onChanged();
             }
@@ -300,6 +325,7 @@ namespace NowPlaying
                 {
                     _connect.Enabled = true;
                     _clientId.Enabled = true;
+                    _sourcePicker.Enabled = true;
                     _connect.Text = _spotify.NeedsReconnect ? "Reconnect Spotify" : "Connect Spotify";
                     if (!_disconnect.Enabled) _disconnect.Enabled = _spotify.IsConnected;
                 }
@@ -314,10 +340,42 @@ namespace NowPlaying
             if (answer != DialogResult.Yes) return;
 
             _spotify.Disconnect();
-            _status.Text = "Not connected.";
-            _status.ForeColor = Theme.Muted;
+            UpdateConnectionStatus();
             _disconnect.Enabled = false;
             if (_onChanged != null) _onChanged();
+        }
+
+        private void SourceChanged(object sender, EventArgs e)
+        {
+            if (_loading) return;
+            int index = _sourcePicker.SelectedIndex;
+            if (index < 0 || index >= SourceOrder.Length) return;
+
+            _config.PreferredSource = SourceOrder[index];
+            _config.Save();
+            UpdateConnectionStatus();
+            if (_onChanged != null) _onChanged();
+        }
+
+        private string ConnectionStatusText()
+        {
+            if (_spotify.NeedsReconnect) return "Read-only \u00B7 reconnect for controls";
+            if (!_spotify.IsConnected) return "Not connected.";
+            return _config.PreferredSource == MetadataSource.Local
+                ? "Connected \u00B7 local source selected"
+                : "Connected \u00B7 web + phone";
+        }
+
+        private Color ConnectionStatusColor()
+        {
+            if (_spotify.NeedsReconnect) return Color.FromArgb(230, 190, 90);
+            return _spotify.IsConnected ? Theme.Accent : Theme.Muted;
+        }
+
+        private void UpdateConnectionStatus()
+        {
+            _status.Text = ConnectionStatusText();
+            _status.ForeColor = ConnectionStatusColor();
         }
 
         private void StartupChanged(object sender, EventArgs e)

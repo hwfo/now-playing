@@ -15,6 +15,7 @@ namespace NowPlaying.Tests
             Assert.Equal(string.Empty, config.SpotifyClientId);
             Assert.Equal(string.Empty, config.RefreshTokenProtected);
             Assert.Equal(string.Empty, config.GrantedScopes);
+            Assert.Equal(MetadataSource.Auto, config.PreferredSource);
             Assert.True(config.UseAlbumArtTrayIcon);
             Assert.True(config.LookUpReleaseYear);
             Assert.False(config.PinWindow);
@@ -57,6 +58,7 @@ namespace NowPlaying.Tests
                     SpotifyClientId = "client-id",
                     RefreshTokenProtected = "protected-token",
                     GrantedScopes = "scope-one scope-two",
+                    PreferredSource = MetadataSource.Local,
                     UseAlbumArtTrayIcon = false,
                     LookUpReleaseYear = false,
                     PinWindow = true,
@@ -72,6 +74,7 @@ namespace NowPlaying.Tests
                 Assert.Equal(original.SpotifyClientId, loaded.SpotifyClientId);
                 Assert.Equal(original.RefreshTokenProtected, loaded.RefreshTokenProtected);
                 Assert.Equal(original.GrantedScopes, loaded.GrantedScopes);
+                Assert.Equal(MetadataSource.Local, loaded.PreferredSource);
                 Assert.Equal(original.UseAlbumArtTrayIcon, loaded.UseAlbumArtTrayIcon);
                 Assert.Equal(original.LookUpReleaseYear, loaded.LookUpReleaseYear);
                 Assert.Equal(original.PinWindow, loaded.PinWindow);
@@ -125,7 +128,9 @@ namespace NowPlaying.Tests
                 string json = File.ReadAllText(path);
 
                 Assert.DoesNotContain("HasSpotifyConnection", json);
+                Assert.DoesNotContain("PreferredSource", json);
                 Assert.Contains("SpotifyClientId", json);
+                Assert.Contains("SourcePreference", json);
             }
         }
 
@@ -160,6 +165,86 @@ namespace NowPlaying.Tests
 
                 Assert.Equal(90, AppConfig.Load(path).Opacity);
             }
+        }
+
+        [Fact]
+        public void Load_WithoutSourcePreferenceKeepsUsingTheConnectedApi()
+        {
+            using (var temp = new TempDirectory())
+            {
+                string path = temp.File("config.json");
+                File.WriteAllText(path,
+                    "{\"SpotifyClientId\":\"client\",\"RefreshTokenProtected\":\"token\"}");
+
+                AppConfig config = AppConfig.Load(path);
+
+                Assert.Equal(MetadataSource.Auto, config.PreferredSource);
+                Assert.True(config.ShouldUseSpotifyApi(config.HasSpotifyConnection));
+            }
+        }
+
+        [Theory]
+        [InlineData("\"Local\"", "Local")]
+        [InlineData("\"local\"", "Local")]
+        [InlineData("\"Auto\"", "Auto")]
+        [InlineData("\"SpotifyApi\"", "Auto")]
+        [InlineData("\"unknown\"", "Auto")]
+        [InlineData("null", "Auto")]
+        [InlineData("42", "Auto")]
+        public void Load_NormalizesSourcePreference(string jsonValue, string expected)
+        {
+            using (var temp = new TempDirectory())
+            {
+                string path = temp.File("config.json");
+                File.WriteAllText(path, "{\"SourcePreference\":" + jsonValue + "}");
+
+                AppConfig config = AppConfig.Load(path);
+
+                Assert.Equal(expected, config.SourcePreference);
+                Assert.Equal(expected, config.PreferredSource.ToString());
+            }
+        }
+
+        [Theory]
+        [InlineData(0, true, true)]
+        [InlineData(0, false, false)]
+        [InlineData(1, true, false)]
+        [InlineData(1, false, false)]
+        public void ShouldUseSpotifyApi_ResolvesTheSourceAgainstTheConnection(
+            int preference, bool connected, bool expected)
+        {
+            var config = new AppConfig { PreferredSource = (MetadataSource)preference };
+
+            Assert.Equal(expected, config.ShouldUseSpotifyApi(connected));
+        }
+
+        [Fact]
+        public void ChoosingTheLocalSource_DoesNotClearTheSpotifyConnection()
+        {
+            var config = new AppConfig
+            {
+                SpotifyClientId = "client",
+                RefreshTokenProtected = "token",
+                PreferredSource = MetadataSource.Local
+            };
+
+            Assert.True(config.HasSpotifyConnection);
+            Assert.False(config.ShouldUseSpotifyApi(true));
+        }
+
+        [Fact]
+        public void ClearSpotifyConnection_KeepsTheChosenSource()
+        {
+            var config = new AppConfig
+            {
+                SpotifyClientId = "client",
+                RefreshTokenProtected = "token",
+                PreferredSource = MetadataSource.Local
+            };
+
+            config.ClearSpotifyConnection();
+
+            Assert.Equal(MetadataSource.Local, config.PreferredSource);
         }
 
         [Fact]
