@@ -33,7 +33,7 @@ namespace NowPlaying
         private DateTime _apiRetryUtc = DateTime.MinValue;
         private DateTime _lastEventPollUtc = DateTime.MinValue;
         private bool _transportBusy;
-        private bool _wasSpotifyConnected;
+        private bool _wasUsingApi;
         private bool _apiGapHeld;
 
         private enum TransportCommand
@@ -50,8 +50,9 @@ namespace NowPlaying
             _cache = new MediaCache();
             _reader = new MediaSessionReader();
             _spotify = new SpotifyClient(_config, _cache);
-            _wasSpotifyConnected = _spotify.IsConnected;
-            Log.Information("Metadata source: {Source}", _spotify.IsConnected ? "Spotify Web API" : "Windows media session");
+            _wasUsingApi = _config.ShouldUseSpotifyApi(_spotify.IsConnected);
+            Log.Information("Metadata source: {Source}",
+                _wasUsingApi ? "Spotify Web API" : "Windows media session");
             _yearLookup = new ReleaseYearLookup { Enabled = _config.LookUpReleaseYear };
             _form = new NowPlayingForm(_config);
             var formHandle = _form.Handle; // create the window handle so second-instance signals work while hidden
@@ -213,7 +214,7 @@ namespace NowPlaying
                 ShowCardFromTray();
             }
 
-            if (_spotify.NeedsReconnect)
+            if (_wasUsingApi && _spotify.NeedsReconnect)
             {
                 _notifyIcon.BalloonTipTitle = "Spotify permission update";
                 _notifyIcon.BalloonTipText = "Reconnect Spotify in Settings to enable previous, play/pause and next.";
@@ -280,7 +281,7 @@ namespace NowPlaying
             try
             {
                 PlayerCommandOutcome outcome;
-                if (_spotify.IsConnected)
+                if (_config.ShouldUseSpotifyApi(_spotify.IsConnected))
                 {
                     switch (command)
                     {
@@ -357,7 +358,7 @@ namespace NowPlaying
             try
             {
                 TrackInfo info;
-                if (_spotify.IsConnected)
+                if (_config.ShouldUseSpotifyApi(_spotify.IsConnected))
                 {
                     if (DateTime.UtcNow < _apiRetryUtc) return;
                     info = await _spotify.GetNowPlayingAsync();
@@ -403,6 +404,7 @@ namespace NowPlaying
                 else
                 {
                     info = await _reader.ReadAsync();
+                    if (info.HasSession) _cache.TryEnrich(info);
                 }
 
                 if (_disposed) return;
@@ -629,15 +631,16 @@ namespace NowPlaying
             _apiRetryUtc = DateTime.MinValue;
             _form.SetOpacity(_config.Opacity);
 
-            bool connected = _spotify.IsConnected;
-            if (connected != _wasSpotifyConnected)
+            bool useApi = _config.ShouldUseSpotifyApi(_spotify.IsConnected);
+            if (useApi != _wasUsingApi)
             {
-                _wasSpotifyConnected = connected;
+                _wasUsingApi = useApi;
                 _lastInfo = TrackInfo.Empty();
+                _apiGapHeld = false;
                 _form.UpdateTrack(_lastInfo);
                 UpdateTray(_lastInfo);
                 Log.Information("Metadata source changed to: {Source}",
-                    connected ? "Spotify Web API" : "Windows media session");
+                    useApi ? "Spotify Web API" : "Windows media session");
             }
 
             RefreshMenuChecks();

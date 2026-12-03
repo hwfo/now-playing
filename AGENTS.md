@@ -10,7 +10,7 @@ This file describes how coding agents should work in this repository.
 - Tests: `tests/NowPlaying.Tests/NowPlaying.Tests.csproj` (xUnit v3)
 - Installer: `installer/NowPlaying.iss` (Inno Setup 7, per-user)
 - CI: `.github/workflows/ci.yml` (pushes to `master`, and pull requests targeting `master`)
-- Release: `.github/workflows/release.yml` (tags matching `v*.*.*`)
+- Release: `.github/workflows/release.yml` (manual patch/minor/major tagging, plus tags matching `v*.*.*`)
 
 ## Build and test
 
@@ -38,7 +38,9 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 ## Versioning and releases
 
 - Versions come from Git tags via MinVer. Do **not** hardcode a release version in `NowPlaying.csproj` or `installer/NowPlaying.iss`; the `0.0.0` value in the installer is only a fallback for manual compiler runs.
-- To release, tag a commit with `vMAJOR.MINOR.PATCH` (for example `v1.1.0`). Do not bump versions on every push to `master`.
+- Use the manual `Release` workflow (`workflow_dispatch`, patch/minor/major) to create the tag, run tests, build, and publish. It computes the next version from the latest stable `vMAJOR.MINOR.PATCH` tag and creates an annotated tag. Manual tags still work for prereleases. Do not bump versions on every push to `master`.
+- A tag pushed with the default `GITHUB_TOKEN` does not trigger another workflow run. Keep tag creation, build, and release in the same workflow run unless a PAT is configured.
+- When the manual workflow creates the tag after checkout, pass the computed version with `-p:MinVerVersionOverride`; the local checkout does not contain the new tag yet.
 - Builds between tags get a development version such as `1.0.1-alpha.0.5`.
 - The `BuildInstaller` MSBuild target passes the MinVer version to Inno Setup. Keep it the single place that sets the installer version.
 - Release builds need the full Git history and tags. Keep `fetch-depth: 0` in CI/release checkouts.

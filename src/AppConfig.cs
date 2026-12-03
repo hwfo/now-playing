@@ -8,6 +8,12 @@ using Serilog;
 
 namespace NowPlaying
 {
+    internal enum MetadataSource
+    {
+        Auto,
+        Local
+    }
+
     internal sealed class AppConfig
     {
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
@@ -19,6 +25,7 @@ namespace NowPlaying
         public string SpotifyClientId { get; set; }
         public string RefreshTokenProtected { get; set; }
         public string GrantedScopes { get; set; }
+        public string SourcePreference { get; set; }
         public bool UseAlbumArtTrayIcon { get; set; }
         public bool LookUpReleaseYear { get; set; }
         public bool PinWindow { get; set; }
@@ -26,6 +33,13 @@ namespace NowPlaying
         public bool FirstRunDone { get; set; }
         public int? WindowX { get; set; }
         public int? WindowY { get; set; }
+
+        [JsonIgnore]
+        public MetadataSource PreferredSource
+        {
+            get { return ParseSourcePreference(SourcePreference); }
+            set { SourcePreference = value.ToString(); }
+        }
 
         [JsonIgnore]
         public bool HasSpotifyConnection
@@ -38,11 +52,35 @@ namespace NowPlaying
             SpotifyClientId = string.Empty;
             RefreshTokenProtected = string.Empty;
             GrantedScopes = string.Empty;
+            SourcePreference = MetadataSource.Auto.ToString();
             UseAlbumArtTrayIcon = true;
             LookUpReleaseYear = true;
             PinWindow = false;
             Opacity = 90;
             FirstRunDone = false;
+        }
+
+        internal static MetadataSource ParseSourcePreference(string value)
+        {
+            if (!string.IsNullOrEmpty(value))
+            {
+                MetadataSource parsed;
+                if (Enum.TryParse(value, true, out parsed) &&
+                    Enum.IsDefined(typeof(MetadataSource), parsed))
+                {
+                    return parsed;
+                }
+            }
+            return MetadataSource.Auto;
+        }
+
+        // The API is only usable while Spotify is connected. "Automatic" (the default)
+        // follows the connection; "Local" ignores it. The stored default keeps existing
+        // connected installs on the Web API after an upgrade.
+        public bool ShouldUseSpotifyApi(bool spotifyConnected)
+        {
+            if (!spotifyConnected) return false;
+            return PreferredSource != MetadataSource.Local;
         }
 
         public static string DirectoryPath
@@ -71,6 +109,7 @@ namespace NowPlaying
                 if (loaded.SpotifyClientId == null) loaded.SpotifyClientId = string.Empty;
                 if (loaded.RefreshTokenProtected == null) loaded.RefreshTokenProtected = string.Empty;
                 if (loaded.GrantedScopes == null) loaded.GrantedScopes = string.Empty;
+                loaded.SourcePreference = loaded.PreferredSource.ToString();
                 loaded.Opacity = Math.Max(0, Math.Min(100, loaded.Opacity));
                 return loaded;
             }

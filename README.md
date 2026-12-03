@@ -14,17 +14,18 @@ The card shows the album cover, song title, artist, album, release year (when it
 ## Features
 
 - Lives in the Windows notification area (system tray); no browser tab or console window.
-- With Spotify connected, everything comes from the Spotify Web API: metadata, covers, progress, and controls. This works with the **web player** and playback on your **phone**, not just the desktop app.
-- Polls the Web API every 5 seconds while the card is visible and every 10 seconds while hidden, and honours Spotify’s rate-limit backoff.
+- With the Spotify API as the source, everything comes from the Spotify Web API: metadata, covers, progress, and controls. This works with the **web player** and playback on your **phone**, not just the desktop app.
+- **Settings → Source & display** chooses between **Spotify API (when connected)** and **Local session**. Choosing Local stops API polling but keeps the connected account for when you switch back.
+- While the API source is active, polls the Web API every 5 seconds while the card is visible and every 10 seconds while hidden, and honours Spotify’s rate-limit backoff.
 - Disk cache for album covers, title, artist, album, and release year, keyed by track. Repeated tracks do not re-download covers or re-resolve metadata, including after a restart.
 - Windows media-session events trigger immediate updates for the desktop app. Spotify’s Web API has no push/webhook events, so phone and web-player changes are detected by the API poll.
 - If the API is rate-limited or temporarily unavailable, the card falls back to the local Windows media session and labels itself **`LOCAL`** instead of going blank.
-- Without a Spotify connection, it falls back to the local Windows media session (desktop app only).
+- Without a Spotify connection, or with **Local session** selected, it uses the local Windows media session (desktop app only).
 - Shows album art, song, artist, album, playback progress, and playback state.
-- Previous, play/pause, and next buttons, using Spotify's own playback controls.
-- With Spotify connected, the exact release date and highest-resolution album cover come from the Spotify API.
-- In local fallback mode, release-year lookup uses Deezer's public API (on by default, no account).
-- Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; a pinned card is also shown again and kept on top when the app starts; **Settings** opens the settings dialog.
+- Previous, play/pause, and next buttons, using the Web API or the local media session according to the selected source.
+- When the Web API is the source, the exact release date and highest-resolution album cover come from the Spotify API.
+- In local mode, release-year lookup uses Deezer's public API (on by default, no account).
+- Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; a pinned card is also shown again and kept on top when the app starts; **Settings** opens the settings dialog, including the now-playing source.
 - Adjustable window opacity from **0% (invisible) to 100% (fully opaque)** with a live-preview slider in Settings.
 - Album art as the tray icon, with a pause overlay.
 - Drag the card where you want it, or let it hide when it loses focus.
@@ -90,15 +91,22 @@ Windows SmartScreen will warn that the installer is from an **unknown publisher*
 
 ## Releases
 
-Versions are derived from git tags by [MinVer](https://github.com/adamralph/minver); do not edit a version number in the project. A normal push to `master` only runs CI. To release:
+Versions are derived from git tags by [MinVer](https://github.com/adamralph/minver); do not edit a version number in the project. A normal push to `master` only runs CI.
 
-1. Merge the changes you want to ship.
-2. Create and push an annotated tag, for example:
-   ```cmd
-   git tag -a v1.1.0 -m "Now Playing 1.1.0"
-   git push origin v1.1.0
-   ```
-3. The [release workflow](.github/workflows/release.yml) builds the app and installer, runs the tests, and creates the GitHub release.
+To publish a release:
+
+1. Merge the changes you want to ship into `master`.
+2. Open **Actions → Release → Run workflow**, choose **patch**, **minor**, or **major**, and run it on `master`.
+3. The [release workflow](.github/workflows/release.yml) calculates the next version from the latest stable `vMAJOR.MINOR.PATCH` tag, creates an annotated tag, runs the tests, builds the app and installer, and publishes the GitHub release.
+
+The workflow creates the tag itself; do not create it first when using the button. For a prerelease, create and push the tag manually, for example:
+
+```cmd
+git tag -a v1.2.0-beta.1 -m "Now Playing 1.2.0-beta.1"
+git push origin v1.2.0-beta.1
+```
+
+The same release workflow builds and publishes manually pushed tags; a tag with a prerelease suffix is published as a prerelease.
 
 The tag must be valid SemVer after the `v` prefix (`v1.0.1`, `v1.1.0`, `v1.1.0-beta.1`). Builds from commits after a tag get the next pre-release version automatically (`1.0.1-alpha.0.5`), which is useful for local testing but is not a release.
 
@@ -113,7 +121,7 @@ Builds are currently unsigned. Windows SmartScreen may show an “Unknown publis
 - **Refresh now** — force an immediate playback-state refresh.
 - **Pin window** — keep the card visible and on top.
 - **Album art as tray icon** — use the cover instead of the app icon.
-- **Settings…** — Spotify connection, year lookup, tray icon, and startup.
+- **Settings…** — Spotify connection, now-playing source, year lookup, tray icon, and startup.
 - **Start with Windows** — per-user startup entry.
 - **Open Spotify** — opens the Spotify app.
 - **Exit**.
@@ -122,7 +130,7 @@ Drag the card by its cover or text to move it. Press `Esc`, or click the tray ic
 
 ## Spotify connection (recommended)
 
-Connecting Spotify makes the app use the Web API for **all** now-playing data and controls. That is what lets it see playback in the web player or on a phone. The local Windows session is only used while no Spotify account is connected.
+Connecting Spotify makes the app use the Web API by default for **all** now-playing data and controls. That is what lets it see playback in the web player or on a phone. The local Windows session is used while no Spotify account is connected, or when **Local session** is selected in **Settings**; either way, the connection and its encrypted token are kept.
 
 The first connection needs a one-time Client ID:
 
@@ -146,9 +154,9 @@ If you connected Spotify with an older build, disconnect and reconnect once so S
 
 ## Release year and album cover
 
-With Spotify connected, the exact release date and the largest available album cover come directly from the Spotify API.
+When the Spotify Web API is the now-playing source, the exact release date and the largest available album cover come directly from the Spotify API.
 
-Without a connection, Windows exposes the song, artist, album, and cover, but not the release year. In that fallback mode the app queries [Deezer](https://www.deezer.com/) with the song title, artist, and album to find the album release date. This can be turned off in **Settings**. It sends only those three pieces of now-playing metadata, and results are cached.
+With the local Windows media session (no connection, or **Local session** selected), Windows exposes the song, artist, album, and cover, but not the release year. In that mode the app queries [Deezer](https://www.deezer.com/) with the song title, artist, and album to find the album release date. This can be turned off in **Settings**. It sends only those three pieces of now-playing metadata, and results are cached.
 
 ## Caching
 
@@ -164,9 +172,9 @@ Entries are keyed by track. The cache persists across restarts, is capped at 300
 
 See [PRIVACY.md](PRIVACY.md) for the full policy.
 
-- With Spotify connected, now-playing data and control requests go to `api.spotify.com` using your token.
-- Without a connection, the basic metadata stays on the machine (Windows media session).
-- In fallback mode, if **Look up release year online** is enabled, the song title, artist, and album are sent to `deezer.com`.
+- With the Spotify Web API as the source, now-playing data and control requests go to `api.spotify.com` using your token.
+- With the local Windows media session (no connection, or **Local session** selected), now-playing data stays on the machine.
+- In local mode, if **Look up release year online** is enabled, the song title, artist, and album are sent to `deezer.com`.
 - The Spotify refresh token is encrypted with Windows DPAPI under your user account; the config file is `%APPDATA%\NowPlaying\config.json`.
 - No analytics or telemetry.
 
@@ -208,7 +216,7 @@ Start playback on any Spotify device (desktop app, web player, or phone). With S
 Playback control requires Spotify Premium and an active device. If you connected before playback-control support was added, open **Settings**, disconnect, and reconnect to grant the new scope.
 
 **The card says “LOCAL”**
-The app is reading the Windows media session rather than the Web API. This happens when Spotify is not connected, or while the Web API is rate-limited/unavailable. It will switch back to **`API`** automatically when Spotify allows requests again. If it stays on LOCAL while Spotify is connected, open **Reconnect Spotify…** once.
+The app is reading the Windows media session rather than the Web API. This happens when **Local session** is selected in **Settings**, when Spotify is not connected, or while the Web API is rate-limited/unavailable. If it is not intentional, set the source in **Settings → Source & display** to **Spotify API (when connected)**. While the API is temporarily limited, it will switch back to **`API`** automatically when Spotify allows requests again.
 
 **Spotify rate limit / card says “RATE LIMITED”**
 Spotify temporarily rejects API requests with HTTP 429. The app now polls every 5 seconds instead of every second and backs off progressively, so this should clear on its own. If the local desktop app is playing, the card keeps showing it with the LOCAL badge. Playback on the phone or web player needs the API and will resume when the limit clears. Avoid spamming **Refresh now** while rate-limited.
