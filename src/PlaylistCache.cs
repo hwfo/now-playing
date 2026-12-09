@@ -46,9 +46,18 @@ namespace NowPlaying
 
         public bool IsFresh(DateTime now)
         {
-            return _playlists.Count > 0 &&
-                   _fetchedUtc != DateTime.MinValue &&
-                   now - _fetchedUtc <= TimeSpan.FromMinutes(MaxAgeMinutes);
+            if (_playlists.Count == 0 || _fetchedUtc == DateTime.MinValue) return false;
+            if (now - _fetchedUtc > TimeSpan.FromMinutes(MaxAgeMinutes)) return false;
+
+            // A cache written before snapshot ids were stored cannot tell whether a playlist
+            // changed. Treat it as stale so the next menu open refreshes the list and the
+            // membership index.
+            foreach (PlaylistInfo playlist in _playlists)
+            {
+                if (playlist == null || string.IsNullOrEmpty(playlist.SnapshotId)) return false;
+            }
+
+            return true;
         }
 
         public void Update(List<PlaylistInfo> playlists)

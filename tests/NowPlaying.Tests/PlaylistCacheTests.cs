@@ -9,7 +9,13 @@ namespace NowPlaying.Tests
     {
         private static PlaylistInfo Playlist(string id, string name)
         {
-            return new PlaylistInfo { Id = id, Name = name, Editable = true };
+            return new PlaylistInfo
+            {
+                Id = id,
+                Name = name,
+                SnapshotId = "snapshot-" + id,
+                Editable = true
+            };
         }
 
         [Fact]
@@ -76,6 +82,21 @@ namespace NowPlaying.Tests
 
                 Assert.True(cache.IsFresh(DateTime.UtcNow));
                 Assert.False(cache.IsFresh(DateTime.UtcNow.AddMinutes(PlaylistCache.MaxAgeMinutes + 1)));
+            }
+        }
+
+        [Fact]
+        public void IsFresh_IsFalseWithoutSnapshotIds()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new PlaylistCache(Path.Combine(temp.Path, "playlists.json"));
+                cache.Update(new List<PlaylistInfo>
+                {
+                    new PlaylistInfo { Id = "old", Name = "Old", Editable = true }
+                });
+
+                Assert.False(cache.IsFresh(DateTime.UtcNow));
             }
         }
 
