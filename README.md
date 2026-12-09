@@ -15,7 +15,7 @@ The card shows the album cover, song title, artist, album, release year (when it
 
 - Lives in the Windows notification area (system tray); no browser tab or console window.
 - With the Spotify API as the source, everything comes from the Spotify Web API: metadata, covers, progress, and controls. This works with the **web player** and playback on your **phone**, not just the desktop app.
-- **Settings → Source & display** chooses between **Spotify API (when connected)** and **Local session**. Choosing Local stops API polling but keeps the connected account for when you switch back; Liked Songs and playlists still work on demand.
+- **Settings → Source & display** chooses between **Spotify API (when connected)** and **Local session**. Choosing Local stops API polling for metadata but keeps the connected account for when you switch back. The card still resolves the current track once through the Web API so Liked Songs and playlist membership can be shown; liking and adding still work on demand.
 - While the API source is active, polls the Web API every 5 seconds while the card is visible and every 10 seconds while hidden, and honours Spotify’s rate-limit backoff.
 - Disk cache for album covers, title, artist, album, and release year, keyed by track. Repeated tracks do not re-download covers or re-resolve metadata, including after a restart.
 - Windows media-session events trigger immediate updates for the desktop app. Spotify’s Web API has no push/webhook events, so phone and web-player changes are detected by the API poll.
