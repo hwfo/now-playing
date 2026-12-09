@@ -42,7 +42,10 @@ namespace NowPlaying
         private bool _likeBusy;
         private bool _playlistsLoading;
         private bool _membershipLoading;
-        private bool _membershipResolving;
+        private string _resolvingTrackKey;
+        private string _scanAfterResolveKey;
+        private string _resolveFailedKey;
+        private DateTime _resolveRetryUtc = DateTime.MinValue;
 
         // A large playlist collection is indexed in batches. Opening the menu again continues
         // where the previous batch stopped, because each finished playlist is saved by snapshot.
@@ -661,6 +664,7 @@ namespace NowPlaying
             if (string.IsNullOrEmpty(trackId))
             {
                 _form.SetPlaylistMembership(null);
+                QueueLocalTrackResolution(info, false);
                 return;
             }
 
@@ -668,20 +672,119 @@ namespace NowPlaying
                 _membership.PlaylistsContaining(_playlists.Snapshot(), trackId));
         }
 
-        // In local-session mode the card has no Spotify id. The menu resolves one and keeps it
-        // here for the same track, so the plus and the checks can stay in sync until it changes.
+        // In local-session mode the card has no Spotify id. Resolve it once per track so the
+        // heart and playlist signs can be shown without waiting for a click, and keep it while
+        // the same track remains current.
         private string MembershipTrackId(TrackInfo info)
         {
             if (info == null) return null;
             if (!string.IsNullOrEmpty(info.SpotifyId)) return info.SpotifyId;
-            if (string.IsNullOrEmpty(_resolvedTrackId)) return null;
-            if (!string.Equals(info.Key, _resolvedTrackKey, StringComparison.Ordinal)) return null;
-            if (!string.Equals(info.Source ?? string.Empty, _resolvedTrackSource ?? string.Empty,
-                    StringComparison.Ordinal))
+            return IsResolvedFor(info) ? _resolvedTrackId : null;
+        }
+
+        private bool IsResolvedFor(TrackInfo info)
+        {
+            if (info == null || string.IsNullOrEmpty(_resolvedTrackId)) return false;
+            if (!string.Equals(info.Key, _resolvedTrackKey, StringComparison.Ordinal)) return false;
+            return string.Equals(info.Source ?? string.Empty, _resolvedTrackSource ?? string.Empty,
+                StringComparison.Ordinal);
+        }
+
+        private static string TrackStateKey(TrackInfo info)
+        {
+            if (info == null) return string.Empty;
+            return (info.Source ?? string.Empty) + "|" + info.Key;
+        }
+
+        // A local track has no Spotify id, so one is resolved through the Web API. This is one
+        // lookup per track, not a playlist scan; the playlist index is still read only from the
+        // menu. Passing scanPlaylists asks the resolve to refresh the index afterwards too.
+        private void QueueLocalTrackResolution(TrackInfo info, bool scanPlaylists)
+        {
+            if (_disposed || info == null || !info.HasSession) return;
+            if (!string.IsNullOrEmpty(info.SpotifyId)) return;
+            if (!string.Equals(info.Source, "local", StringComparison.Ordinal)) return;
+            if (!_form.Visible) return;
+            if (!_spotify.IsConnected) return;
+            if (!_spotify.CanManageLibrary && !_spotify.CanManagePlaylists) return;
+
+            string key = TrackStateKey(info);
+            if (scanPlaylists) _scanAfterResolveKey = key;
+            if (IsResolvedFor(info)) return;
+
+            if (!scanPlaylists &&
+                string.Equals(_resolveFailedKey, key, StringComparison.Ordinal) &&
+                DateTime.UtcNow < _resolveRetryUtc)
             {
-                return null;
+                return;
             }
-            return _resolvedTrackId;
+
+            if (string.Equals(_resolvingTrackKey, key, StringComparison.Ordinal)) return;
+            _resolvingTrackKey = key;
+            var ignored = ResolveLocalTrackStateAsync(info);
+        }
+
+        private async Task ResolveLocalTrackStateAsync(TrackInfo info)
+        {
+            string key = TrackStateKey(info);
+            try
+            {
+                string trackId = await _spotify.FindTrackIdAsync(info);
+                if (_disposed || !IsStillCurrent(info)) return;
+                if (string.IsNullOrEmpty(trackId))
+                {
+                    MarkResolveFailed(key);
+                    return;
+                }
+
+                _resolveFailedKey = null;
+                _resolvedTrackId = trackId;
+                _resolvedTrackKey = info.Key;
+                _resolvedTrackSource = info.Source;
+                Log.Information("Resolved local track {Title} to Spotify id {TrackId}",
+                    info.Title, trackId);
+                UpdateMembershipState(_lastInfo);
+
+                if (_spotify.CanManageLibrary)
+                {
+                    bool? saved = await _spotify.IsTrackSavedAsync(trackId);
+                    if (saved.HasValue && !_likeBusy && !_disposed && IsStillCurrent(info))
+                    {
+                        _likeSpotifyId = trackId;
+                        _form.SetLikeState(saved);
+                    }
+                }
+
+                if (string.Equals(_scanAfterResolveKey, key, StringComparison.Ordinal) &&
+                    !_disposed && IsStillCurrent(info))
+                {
+                    _scanAfterResolveKey = null;
+                    await RefreshMembershipAsync(_playlists.Snapshot());
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not resolve the local track for the library state");
+                MarkResolveFailed(key);
+            }
+            finally
+            {
+                if (string.Equals(_resolvingTrackKey, key, StringComparison.Ordinal))
+                {
+                    _resolvingTrackKey = null;
+                }
+                if (string.Equals(_scanAfterResolveKey, key, StringComparison.Ordinal))
+                {
+                    _scanAfterResolveKey = null;
+                }
+            }
+        }
+
+        private void MarkResolveFailed(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            _resolveFailedKey = key;
+            _resolveRetryUtc = DateTime.UtcNow.AddMinutes(2);
         }
 
         // The heart is only accurate when the Web API supplied a track id. In local-session mode
@@ -854,59 +957,28 @@ namespace NowPlaying
             UpdateMembershipState(info);
             _form.ShowPlaylistMenu(playlists);
 
-            // Show the cached checks immediately, then fill in the playlists whose
-            // snapshot_id changed. The menu repaints each check as it arrives.
-            if (_membershipLoading || _membershipResolving || _disposed) return;
+            // Show the cached checks immediately, then fill in the playlists whose snapshot_id
+            // changed. The menu repaints each check as it arrives.
+            if (_disposed) return;
             if (!_spotify.IsConnected || !_spotify.CanManagePlaylists) return;
             if (info == null || !info.HasSession) return;
 
             if (!string.IsNullOrEmpty(info.SpotifyId))
             {
                 var ignored = RefreshMembershipAsync(playlists);
+                return;
+            }
+
+            // The Windows media session does not expose a Spotify track id. Resolve it the same
+            // way the heart and the add action do, then fill in the checks and scan changed
+            // playlists. If a resolve is already running, it will pick up the scan request.
+            if (IsResolvedFor(info))
+            {
+                var ignored = RefreshMembershipAsync(playlists);
             }
             else
             {
-                // The Windows media session does not expose a Spotify track id. Resolve it the
-                // same way the heart and the add action do, then fill in the checks.
-                var ignored = ResolveMembershipAsync(info, playlists);
-            }
-        }
-
-        private async Task ResolveMembershipAsync(TrackInfo info, List<PlaylistInfo> playlists)
-        {
-            _membershipResolving = true;
-            try
-            {
-                string trackId = await _spotify.FindTrackIdAsync(info);
-                if (_disposed || string.IsNullOrEmpty(trackId) || !IsStillCurrent(info)) return;
-
-                _resolvedTrackId = trackId;
-                _resolvedTrackKey = info.Key;
-                _resolvedTrackSource = info.Source;
-                _form.SetPlaylistMembership(
-                    _membership.PlaylistsContaining(_playlists.Snapshot(), trackId));
-
-                // The local session also hides the Liked Songs state. Resolving the id is the
-                // natural moment to fill the heart in too.
-                if (_spotify.CanManageLibrary)
-                {
-                    bool? saved = await _spotify.IsTrackSavedAsync(trackId);
-                    if (saved.HasValue && !_likeBusy && !_disposed && IsStillCurrent(info))
-                    {
-                        _likeSpotifyId = trackId;
-                        _form.SetLikeState(saved);
-                    }
-                }
-
-                await RefreshMembershipAsync(playlists);
-            }
-            catch (Exception ex)
-            {
-                Log.Warning(ex, "Could not resolve the current track for the playlist checks");
-            }
-            finally
-            {
-                _membershipResolving = false;
+                QueueLocalTrackResolution(info, true);
             }
         }
 
