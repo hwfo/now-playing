@@ -204,7 +204,7 @@ namespace NowPlaying
             set
             {
                 double next = Math.Max(0, Math.Min(1, value));
-                if (Math.Abs(next - _value) < 0.001) return;
+                if (Math.Abs(next - _value) < 0.0001) return;
                 _value = next;
                 Invalidate();
             }
@@ -227,6 +227,8 @@ namespace NowPlaying
     internal sealed class IconButton : Control
     {
         private bool _hover;
+        private bool _accent;
+        private bool _circleCheck;
 
         public IconButton()
         {
@@ -236,9 +238,42 @@ namespace NowPlaying
                      ControlStyles.UserPaint, true);
             BackColor = Color.Transparent;
             ForeColor = Theme.Muted;
+            RestColor = Theme.Muted;
             Font = new Font("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
             Cursor = Cursors.Hand;
         }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool Accent
+        {
+            get { return _accent; }
+            set
+            {
+                if (_accent == value) return;
+                _accent = value;
+                Invalidate();
+            }
+        }
+
+        // Replaces the text glyph with the green circle-check sign. Used by the playlist button
+        // once the current track is known to be in at least one of the user's playlists.
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool CircleCheck
+        {
+            get { return _circleCheck; }
+            set
+            {
+                if (_circleCheck == value) return;
+                _circleCheck = value;
+                Invalidate();
+            }
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color RestColor { get; set; }
 
         protected override void OnMouseEnter(EventArgs e)
         {
@@ -251,7 +286,7 @@ namespace NowPlaying
         protected override void OnMouseLeave(EventArgs e)
         {
             _hover = false;
-            ForeColor = Theme.Muted;
+            ForeColor = RestColor;
             Invalidate();
             base.OnMouseLeave(e);
         }
@@ -265,7 +300,19 @@ namespace NowPlaying
                     Math.Max(4, Height / 4f), Color.FromArgb(45, 255, 255, 255));
             }
 
-            TextRenderer.DrawText(e.Graphics, Text ?? string.Empty, Font, ClientRectangle, ForeColor,
+            if (_circleCheck)
+            {
+                float diameter = Math.Max(8f, Math.Min(Width, Height) - 2f);
+                var circle = new RectangleF((Width - diameter) / 2f, (Height - diameter) / 2f,
+                    diameter, diameter);
+                Theme.DrawCircleCheck(e.Graphics, circle,
+                    Enabled ? Theme.Accent : Color.FromArgb(58, 58, 58),
+                    Enabled ? Color.FromArgb(8, 35, 18) : Color.FromArgb(24, 24, 24));
+                return;
+            }
+
+            Color color = !Enabled ? Theme.Faint : (_accent ? Theme.Accent : ForeColor);
+            TextRenderer.DrawText(e.Graphics, Text ?? string.Empty, Font, ClientRectangle, color,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
@@ -729,8 +776,11 @@ namespace NowPlaying
 
     internal sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
     {
-        public DarkMenuRenderer() : base(new DarkColorTable())
+        private readonly bool _circleChecks;
+
+        public DarkMenuRenderer(bool circleChecks = false) : base(new DarkColorTable())
         {
+            _circleChecks = circleChecks;
             RoundedEdges = false;
         }
 
@@ -743,7 +793,22 @@ namespace NowPlaying
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
             var bounds = e.ImageRectangle;
-            if (bounds.Width <= 4 || bounds.Height <= 4) bounds = new Rectangle(6, 4, 14, 16);
+            if (bounds.Width <= 4 || bounds.Height <= 4) bounds = new Rectangle(4, 4, 16, 16);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+            // The playlist menu uses the same circle-check as the card's plus button.
+            if (_circleChecks)
+            {
+                float diameter = Math.Max(10f, Math.Min(bounds.Width, bounds.Height));
+                var circle = new RectangleF(
+                    bounds.Left + (bounds.Width - diameter) / 2f,
+                    bounds.Top + (bounds.Height - diameter) / 2f,
+                    diameter, diameter);
+                Theme.DrawCircleCheck(e.Graphics, circle, Theme.Accent,
+                    Color.FromArgb(8, 35, 18));
+                return;
+            }
+
             using (var pen = new Pen(Theme.Accent, 2f))
             {
                 pen.StartCap = LineCap.Round;
@@ -754,7 +819,6 @@ namespace NowPlaying
                     new PointF(bounds.Left + bounds.Width / 2f - 1, bounds.Bottom - 4),
                     new PointF(bounds.Right - 2, bounds.Top + 4)
                 };
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 e.Graphics.DrawLines(pen, points);
             }
         }

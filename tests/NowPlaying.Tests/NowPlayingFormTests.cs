@@ -153,14 +153,99 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Form_HasSingleMenuButton()
+        public void Card_HasMenuLikeAndPlaylistButtons()
         {
             using (var form = new NowPlayingForm(Config()))
             {
                 IconButton[] buttons = form.Controls.OfType<IconButton>().ToArray();
 
-                Assert.Single(buttons);
-                Assert.Equal("\u22EE", buttons[0].Text);
+                Assert.Equal(3, buttons.Length);
+                Assert.Single(buttons, button => button.Text == "\u22EE");
+                Assert.Single(buttons, button => button.Text == "+");
+                Assert.Single(buttons, button => button.Text == "\u2661");
+            }
+        }
+
+        [Fact]
+        public void SetLikeState_FillsTheHeartWithTheAccentColor()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                IconButton heart = form.Controls.OfType<IconButton>()
+                    .Single(button => button.Location.Y == 38);
+
+                form.SetLikeState(true);
+                Assert.Equal("\u2665", heart.Text);
+                Assert.True(heart.Accent);
+
+                form.SetLikeState(false);
+                Assert.Equal("\u2661", heart.Text);
+                Assert.False(heart.Accent);
+            }
+        }
+
+        [Fact]
+        public void SetPlaylistMembership_TurnsThePlusIntoACircleCheck()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                IconButton plus = form.Controls.OfType<IconButton>()
+                    .Single(button => button.Location.Y == 68);
+
+                form.SetPlaylistMembership(new[] { "one" });
+                Assert.True(plus.CircleCheck);
+
+                form.SetPlaylistMembership(Array.Empty<string>());
+                Assert.False(plus.CircleCheck);
+            }
+        }
+
+        [Fact]
+        public void PlaylistMenu_ChecksEveryPlaylistThatContainsTheTrack()
+        {
+            var playlists = new[]
+            {
+                new PlaylistInfo { Id = "one", Name = "One", Editable = true },
+                new PlaylistInfo { Id = "two", Name = "Two", Editable = true },
+                new PlaylistInfo { Id = "three", Name = "Three", Editable = true }
+            };
+
+            using (var form = new NowPlayingForm(Config()))
+            {
+                form.SetPlaylistMembership(new[] { "one", "three" });
+                form.PopulatePlaylistMenu(playlists);
+
+                ToolStripMenuItem[] items = form.PlaylistMenu.Items.OfType<ToolStripMenuItem>()
+                    .Where(item => item.Tag is string)
+                    .ToArray();
+
+                Assert.Equal(3, items.Length);
+                Assert.True(items.Single(item => (string)item.Tag == "one").Checked);
+                Assert.False(items.Single(item => (string)item.Tag == "two").Checked);
+                Assert.True(items.Single(item => (string)item.Tag == "three").Checked);
+
+                form.SetPlaylistMembership(new[] { "two" });
+
+                Assert.False(items.Single(item => (string)item.Tag == "one").Checked);
+                Assert.True(items.Single(item => (string)item.Tag == "two").Checked);
+                Assert.False(items.Single(item => (string)item.Tag == "three").Checked);
+            }
+        }
+
+        [Fact]
+        public void CardMenu_OpenSpotifyRaisesTheRequest()
+        {
+            using (var form = new NowPlayingForm(Config()))
+            {
+                ToolStripMenuItem item = form.CardMenu.Items
+                    .OfType<ToolStripMenuItem>()
+                    .Single(menuItem => menuItem.Text == "Open Spotify");
+                bool requested = false;
+                form.OpenSpotifyRequested += delegate { requested = true; };
+
+                item.PerformClick();
+
+                Assert.True(requested);
             }
         }
 

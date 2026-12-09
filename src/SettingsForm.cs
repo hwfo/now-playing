@@ -64,7 +64,7 @@ namespace NowPlaying
             var spotifyHeading = MakeLabel("SPOTIFY CONNECTION", Theme.SectionFont, Theme.Text, 20, 104, 520, 22);
             var description = MakeLabel(
                 "Connect Spotify to use the Web API on every device, including the web player and your phone. " +
-                "It also adds exact release years and high-resolution covers.",
+                "It also adds exact release years, high-resolution covers, Liked Songs and playlist editing.",
                 Theme.SmallFont, Theme.Muted, 20, 130, 520, 40);
 
             var dashboardLink = new LinkLabel
@@ -359,7 +359,7 @@ namespace NowPlaying
 
         private string ConnectionStatusText()
         {
-            if (_spotify.NeedsReconnect) return "Read-only \u00B7 reconnect for controls";
+            if (_spotify.NeedsReconnect) return "Reconnect to grant the new permissions";
             if (!_spotify.IsConnected) return "Not connected.";
             return _config.PreferredSource == MetadataSource.Local
                 ? "Connected \u00B7 local source selected"

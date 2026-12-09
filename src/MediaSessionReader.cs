@@ -82,6 +82,7 @@ namespace NowPlaying
                         double position = (timeline.Position - timeline.StartTime).TotalMilliseconds;
                         if (duration > 0)
                         {
+                            info.DurationMs = duration;
                             info.Progress = Math.Max(0, Math.Min(1, position / duration));
                         }
                     }

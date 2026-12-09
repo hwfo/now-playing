@@ -102,6 +102,25 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public void IconButton_CircleCheckRendersAGreenCircle()
+        {
+            using (var button = new IconButton
+                   {
+                       Size = new Size(24, 24),
+                       CircleCheck = true
+                   })
+            using (var image = new Bitmap(24, 24))
+            {
+                button.CreateControl();
+                button.DrawToBitmap(image, new Rectangle(0, 0, 24, 24));
+
+                Color center = image.GetPixel(12, 12);
+                Assert.True(center.G > center.R);
+                Assert.True(center.G > center.B);
+            }
+        }
+
+        [Fact]
         public void DarkCheckBox_RendersVisibleCheckedState()
         {
             using (var box = new DarkCheckBox { Size = new Size(200, 24) })

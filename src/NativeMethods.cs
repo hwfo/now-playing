@@ -48,6 +48,24 @@ namespace NowPlaying
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
             int x, int y, int cx, int cy, uint flags);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo,
+            [MarshalAs(UnmanagedType.Bool)] bool attach);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentThreadId();
+
         public static bool HasTopMostStyle(IntPtr handle)
         {
             return (GetWindowLong(handle, GwlExStyle) & WsExTopmost) != 0;
@@ -59,6 +77,37 @@ namespace NowPlaying
         {
             SetWindowPos(handle, (IntPtr)HwndTopMost, 0, 0, 0, 0,
                 SwpNoMove | SwpNoSize | SwpNoActivate);
+        }
+
+        // Windows only lets the foreground process raise another window. The card is shown from
+        // a tray icon click or a second-instance signal, so the process is in the background and
+        // a plain Form.Activate() is refused: the card appears without ever becoming active, and
+        // because it never got activation it never gets the Deactivate that hides it when the
+        // user clicks elsewhere. Sharing the foreground thread's input state for the duration of
+        // the call lifts the restriction, so the card takes focus like any other tray popup.
+        public static bool ActivateForeground(IntPtr handle)
+        {
+            if (handle == IntPtr.Zero) return false;
+            IntPtr foreground = GetForegroundWindow();
+            if (foreground == handle) return true;
+
+            uint currentThread = GetCurrentThreadId();
+            uint foregroundThread = foreground == IntPtr.Zero
+                ? 0
+                : GetWindowThreadProcessId(foreground, IntPtr.Zero);
+            bool attached = false;
+            try
+            {
+                if (foregroundThread != 0 && foregroundThread != currentThread)
+                {
+                    attached = AttachThreadInput(foregroundThread, currentThread, true);
+                }
+                return SetForegroundWindow(handle);
+            }
+            finally
+            {
+                if (attached) AttachThreadInput(foregroundThread, currentThread, false);
+            }
         }
 
         public static void EnableDarkTitleBar(IntPtr handle)

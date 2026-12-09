@@ -23,15 +23,44 @@ namespace NowPlaying
         Rejected
     }
 
+    internal enum SpotifyActionOutcome
+    {
+        Accepted,
+        NotConnected,
+        MissingPermission,
+        RateLimited,
+        Rejected
+    }
+
     internal sealed class SpotifyClient : IDisposable
     {
         internal const string RedirectUri = "http://127.0.0.1:8765/callback";
         private const string AuthorizeEndpoint = "https://accounts.spotify.com/authorize";
         private const string TokenEndpoint = "https://accounts.spotify.com/api/token";
-        private const string PlayerEndpoint = "https://api.spotify.com/v1/me/player";
+        private const string ApiEndpoint = "https://api.spotify.com/v1";
+        private const string PlayerEndpoint = ApiEndpoint + "/me/player";
         private const string PlaybackEndpoint = PlayerEndpoint + "?additional_types=track";
         private const string Scopes =
-            "user-read-currently-playing user-read-playback-state user-modify-playback-state";
+            "user-read-currently-playing user-read-playback-state user-modify-playback-state " +
+            "user-read-private user-library-read user-library-modify " +
+            "playlist-read-private playlist-read-collaborative " +
+            "playlist-modify-public playlist-modify-private";
+
+        // Everything the app uses. An older connection is missing the library and playlist
+        // scopes, so the app asks for a reconnect instead of failing on the first click.
+        private static readonly string[] RequiredScopes =
+        {
+            "user-read-currently-playing",
+            "user-read-playback-state",
+            "user-modify-playback-state",
+            "user-read-private",
+            "user-library-read",
+            "user-library-modify",
+            "playlist-read-private",
+            "playlist-read-collaborative",
+            "playlist-modify-public",
+            "playlist-modify-private"
+        };
 
         private readonly AppConfig _config;
         private readonly MediaCache _cache;
@@ -72,16 +101,51 @@ namespace NowPlaying
 
         public bool CanControlPlayback
         {
+            get { return GrantsScope(_grantedScopes, "user-modify-playback-state"); }
+        }
+
+        public bool CanManageLibrary
+        {
             get
             {
-                if (string.IsNullOrEmpty(_grantedScopes)) return true;
-                return _grantedScopes.IndexOf("user-modify-playback-state", StringComparison.Ordinal) >= 0;
+                return GrantsScope(_grantedScopes, "user-library-read") &&
+                       GrantsScope(_grantedScopes, "user-library-modify");
+            }
+        }
+
+        public bool CanManagePlaylists
+        {
+            get
+            {
+                return GrantsScope(_grantedScopes, "playlist-read-private") &&
+                       GrantsScope(_grantedScopes, "playlist-modify-public") &&
+                       GrantsScope(_grantedScopes, "playlist-modify-private");
             }
         }
 
         public bool NeedsReconnect
         {
-            get { return IsConnected && !string.IsNullOrEmpty(_grantedScopes) && !CanControlPlayback; }
+            get
+            {
+                if (!IsConnected || string.IsNullOrEmpty(_grantedScopes)) return false;
+                foreach (string scope in RequiredScopes)
+                {
+                    if (!GrantsScope(_grantedScopes, scope)) return true;
+                }
+                return false;
+            }
+        }
+
+        // An empty scope string means an old connection whose scopes were never stored; the app
+        // behaves as before and lets Spotify reject anything that is really missing.
+        internal static bool GrantsScope(string grantedScopes, string scope)
+        {
+            if (string.IsNullOrEmpty(grantedScopes)) return true;
+            foreach (string granted in grantedScopes.Split(' '))
+            {
+                if (string.Equals(granted, scope, StringComparison.Ordinal)) return true;
+            }
+            return false;
         }
 
         public async Task<bool> ConnectAsync(string clientId)
@@ -302,6 +366,594 @@ namespace NowPlaying
             }
 
             return PlayerCommandOutcome.Rejected;
+        }
+
+        // Shared request path for the library and playlist endpoints. A stale token is refreshed
+        // once and the request repeated, like the playback commands do.
+        private async Task<HttpResponseMessage> SendAuthorizedAsync(HttpMethod method, string url,
+            string jsonBody = null)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                await EnsureAccessTokenAsync();
+                using (var request = new HttpRequestMessage(method, url))
+                {
+                    request.Headers.Authorization =
+                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _accessToken);
+                    if (!string.IsNullOrEmpty(jsonBody))
+                    {
+                        request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+                    }
+
+                    HttpResponseMessage response = await _http.SendAsync(request);
+                    if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
+                    {
+                        response.Dispose();
+                        _accessToken = null;
+                        _accessTokenExpiresUtc = DateTime.MinValue;
+                        continue;
+                    }
+                    return response;
+                }
+            }
+
+            return null;
+        }
+
+        private SpotifyActionOutcome ClassifyAction(HttpResponseMessage response, string action)
+        {
+            if (response == null) return SpotifyActionOutcome.Rejected;
+            if (response.IsSuccessStatusCode)
+            {
+                ResetRateLimit();
+                return SpotifyActionOutcome.Accepted;
+            }
+            if ((int)response.StatusCode == 429)
+            {
+                ApplyRateLimit(response);
+                Log.Warning("Spotify rate limited {Action}", action);
+                return SpotifyActionOutcome.RateLimited;
+            }
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                return SpotifyActionOutcome.NotConnected;
+            }
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return SpotifyActionOutcome.MissingPermission;
+            }
+            Log.Warning("Spotify returned HTTP {StatusCode} while {Action}",
+                (int)response.StatusCode, action);
+            return SpotifyActionOutcome.Rejected;
+        }
+
+        // Spotify replaced the per-type save/remove and playlist-track endpoints in February 2026.
+        // The old ones (PUT /me/tracks, POST /playlists/{id}/tracks) now answer 403 for apps in
+        // development mode; the generic library and playlist-items endpoints work in both quota
+        // modes. Keep the Spotify URI, not the bare id, in the query.
+        private static string LibraryUri(string trackId)
+        {
+            return "spotify:track:" + trackId;
+        }
+
+        public async Task<bool?> IsTrackSavedAsync(string trackId)
+        {
+            if (!IsConnected || string.IsNullOrEmpty(trackId)) return null;
+            if (DateTime.UtcNow < _rateLimitedUntil) return null;
+
+            try
+            {
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get,
+                           ApiEndpoint + "/me/library/contains?uris=" +
+                           Uri.EscapeDataString(LibraryUri(trackId))))
+                {
+                    if (response == null || !response.IsSuccessStatusCode)
+                    {
+                        ClassifyAction(response, "reading the Liked Songs state");
+                        return null;
+                    }
+
+                    string json = await response.Content.ReadAsStringAsync();
+                    using (JsonDocument document = JsonDocument.Parse(json))
+                    {
+                        JsonElement root = document.RootElement;
+                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                        {
+                            return root[0].ValueKind == JsonValueKind.True;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not read the Liked Songs state");
+            }
+
+            return null;
+        }
+
+        public async Task<SpotifyActionOutcome> SetTrackSavedAsync(string trackId, bool saved)
+        {
+            if (!IsConnected) return SpotifyActionOutcome.NotConnected;
+            if (DateTime.UtcNow < _rateLimitedUntil) return SpotifyActionOutcome.RateLimited;
+            if (string.IsNullOrEmpty(trackId)) return SpotifyActionOutcome.Rejected;
+
+            try
+            {
+                string url = ApiEndpoint + "/me/library?uris=" +
+                             Uri.EscapeDataString(LibraryUri(trackId));
+                using (HttpResponseMessage response = await SendAuthorizedAsync(
+                           saved ? HttpMethod.Put : HttpMethod.Delete, url))
+                {
+                    return ClassifyAction(response, saved ? "saving a track" : "removing a saved track");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Could not update Liked Songs");
+                return SpotifyActionOutcome.Rejected;
+            }
+        }
+
+        // The card only knows a track id when the Web API supplied it. In local-session mode the
+        // same playback is normally visible to the API, so its id is used when the title, artist
+        // and length agree; otherwise the track is searched for and the best match is taken.
+        public async Task<string> FindTrackIdAsync(TrackInfo card)
+        {
+            if (card == null || !card.HasSession) return null;
+            if (!string.IsNullOrEmpty(card.SpotifyId)) return card.SpotifyId;
+
+            TrackInfo playing = await GetNowPlayingAsync();
+            if (playing != null && playing.HasSession && !string.IsNullOrEmpty(playing.SpotifyId) &&
+                SameTrack(card, playing))
+            {
+                return playing.SpotifyId;
+            }
+
+            return await SearchTrackIdAsync(card);
+        }
+
+        private async Task<string> SearchTrackIdAsync(TrackInfo card)
+        {
+            if (!IsConnected || DateTime.UtcNow < _rateLimitedUntil) return null;
+            string query = BuildSearchQuery(card);
+            if (string.IsNullOrEmpty(query)) return null;
+
+            try
+            {
+                string url = ApiEndpoint + "/search?type=track&limit=10&q=" + Uri.EscapeDataString(query);
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, url))
+                {
+                    if (response == null || !response.IsSuccessStatusCode)
+                    {
+                        ClassifyAction(response, "searching for a track");
+                        return null;
+                    }
+
+                    string json = await response.Content.ReadAsStringAsync();
+                    return PickBestMatch(card, ParseSearchTracks(json));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not search Spotify for the current track");
+                return null;
+            }
+        }
+
+        public async Task<List<PlaylistInfo>> GetEditablePlaylistsAsync()
+        {
+            if (!IsConnected) return null;
+            if (DateTime.UtcNow < _rateLimitedUntil) return null;
+
+            try
+            {
+                string userId = await GetUserIdAsync();
+                if (string.IsNullOrEmpty(userId)) return null;
+
+                var playlists = new List<PlaylistInfo>();
+                string url = ApiEndpoint + "/me/playlists?limit=50";
+                for (int page = 0; page < 4 && !string.IsNullOrEmpty(url); page++)
+                {
+                    using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, url))
+                    {
+                        if (response == null || !response.IsSuccessStatusCode)
+                        {
+                            ClassifyAction(response, "listing playlists");
+                            return null;
+                        }
+
+                        string json = await response.Content.ReadAsStringAsync();
+                        PlaylistPage parsed = ParsePlaylistPage(json, userId);
+                        if (parsed == null) return null;
+                        playlists.AddRange(parsed.Items);
+                        url = parsed.NextUrl;
+                    }
+                }
+
+                playlists.Sort(delegate(PlaylistInfo left, PlaylistInfo right)
+                {
+                    return string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase);
+                });
+                return playlists;
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not list the Spotify playlists");
+                return null;
+            }
+        }
+
+        private async Task<string> GetUserIdAsync()
+        {
+            try
+            {
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, ApiEndpoint + "/me"))
+                {
+                    if (response == null || !response.IsSuccessStatusCode)
+                    {
+                        ClassifyAction(response, "reading the Spotify profile");
+                        return null;
+                    }
+
+                    string json = await response.Content.ReadAsStringAsync();
+                    using (JsonDocument document = JsonDocument.Parse(json))
+                    {
+                        return ReadString(document.RootElement, "id");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not read the Spotify profile");
+                return null;
+            }
+        }
+
+        public async Task<SpotifyActionOutcome> AddTrackToPlaylistAsync(string playlistId, string trackId)
+        {
+            if (!IsConnected) return SpotifyActionOutcome.NotConnected;
+            if (DateTime.UtcNow < _rateLimitedUntil) return SpotifyActionOutcome.RateLimited;
+            if (string.IsNullOrEmpty(playlistId) || string.IsNullOrEmpty(trackId))
+            {
+                return SpotifyActionOutcome.Rejected;
+            }
+
+            try
+            {
+                string body = "{\"uris\":[\"" + LibraryUri(trackId) + "\"]}";
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Post,
+                           ApiEndpoint + "/playlists/" + Uri.EscapeDataString(playlistId) + "/items", body))
+                {
+                    return ClassifyAction(response, "adding a track to a playlist");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Could not add a track to the playlist");
+                return SpotifyActionOutcome.Rejected;
+            }
+        }
+
+        // Spotify has no endpoint that returns the playlists containing a track, so the card
+        // keeps a local index. This method reads one playlist so that index can be refreshed
+        // only when the playlist's snapshot_id changes. The fields filter keeps the response to
+        // item ids; the unfiltered shape is the fallback for older responses that reject the
+        // newer "item" field name.
+        public async Task<HashSet<string>> GetPlaylistTrackIdsAsync(string playlistId)
+        {
+            if (!IsConnected || string.IsNullOrEmpty(playlistId)) return null;
+            if (DateTime.UtcNow < _rateLimitedUntil) return null;
+
+            try
+            {
+                const int pageSize = 50;
+                var ids = new HashSet<string>(StringComparer.Ordinal);
+                int offset = 0;
+
+                for (int page = 0; page < 400; page++)
+                {
+                    PlaylistItemsPage parsed = await GetPlaylistItemsPageAsync(playlistId, offset, pageSize);
+                    if (parsed == null) return null;
+
+                    foreach (string id in parsed.TrackIds) ids.Add(id);
+                    if (parsed.ItemCount == 0 || parsed.ItemCount < pageSize) break;
+                    if (parsed.Total >= 0 && offset + parsed.ItemCount >= parsed.Total) break;
+                    offset += parsed.ItemCount;
+
+                    // Spotify's development-mode quota is small enough that a long playlist
+                    // has to be read slowly, or the regular now-playing poll is starved.
+                    await Task.Delay(1500);
+                }
+
+                return ids;
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not read the tracks of a playlist");
+                return null;
+            }
+        }
+
+        private async Task<PlaylistItemsPage> GetPlaylistItemsPageAsync(string playlistId, int offset, int pageSize)
+        {
+            string baseUrl = ApiEndpoint + "/playlists/" + Uri.EscapeDataString(playlistId) +
+                             "/items?limit=" + pageSize + "&offset=" + offset;
+            string fields = "total," +
+                            "items(item(id,type,is_local),track(id,type,is_local))," +
+                            "tracks(item(id,type,is_local),track(id,type,is_local))";
+
+            HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get,
+                baseUrl + "&fields=" + Uri.EscapeDataString(fields));
+            if (response != null && response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                response.Dispose();
+                response = await SendAuthorizedAsync(HttpMethod.Get, baseUrl);
+            }
+
+            using (response)
+            {
+                if (response == null || !response.IsSuccessStatusCode)
+                {
+                    ClassifyAction(response, "reading a playlist");
+                    return null;
+                }
+
+                string json = await response.Content.ReadAsStringAsync();
+                return ParsePlaylistItemsPage(json);
+            }
+        }
+
+        internal sealed class PlaylistItemsPage
+        {
+            public int Total { get; set; } = -1;
+            public int ItemCount { get; set; }
+            public List<string> TrackIds { get; } = new List<string>();
+        }
+
+        // New responses use "item"; older ones used "track". Both are understood so the local
+        // index keeps working if Spotify changes the field name back for some accounts.
+        internal static PlaylistItemsPage ParsePlaylistItemsPage(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+
+            using (JsonDocument document = JsonDocument.Parse(json))
+            {
+                JsonElement root = document.RootElement;
+                var page = new PlaylistItemsPage();
+                if (root.ValueKind != JsonValueKind.Object) return page;
+
+                page.Total = ReadInt(root, "total", -1);
+                JsonElement items;
+                bool hasItems = root.TryGetProperty("items", out items) &&
+                                items.ValueKind == JsonValueKind.Array &&
+                                items.GetArrayLength() > 0;
+                if (!hasItems)
+                {
+                    // The pre-2026 response named the array "tracks". Accept it as well, even
+                    // when an empty "items" array was returned alongside it, so a playlist is
+                    // never mistaken for an empty one.
+                    if (!root.TryGetProperty("tracks", out items) ||
+                        items.ValueKind != JsonValueKind.Array)
+                    {
+                        return page;
+                    }
+                }
+
+                foreach (JsonElement item in items.EnumerateArray())
+                {
+                    page.ItemCount++;
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+
+                    JsonElement track;
+                    bool found = item.TryGetProperty("item", out track) &&
+                                 track.ValueKind == JsonValueKind.Object;
+                    if (!found)
+                    {
+                        found = item.TryGetProperty("track", out track) &&
+                                track.ValueKind == JsonValueKind.Object;
+                    }
+                    if (!found) continue;
+
+                    string id = ReadString(track, "id");
+                    if (string.IsNullOrEmpty(id)) continue;
+                    if (ReadBool(item, "is_local", false) || ReadBool(track, "is_local", false)) continue;
+
+                    string type = ReadString(track, "type");
+                    if (string.IsNullOrEmpty(type)) type = ReadString(item, "type");
+                    if (!string.IsNullOrEmpty(type) &&
+                        !string.Equals(type, "track", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    page.TrackIds.Add(id);
+                }
+
+                return page;
+            }
+        }
+
+        internal sealed class PlaylistPage
+        {
+            public List<PlaylistInfo> Items { get; } = new List<PlaylistInfo>();
+            public string NextUrl { get; set; }
+        }
+
+        // Only playlists the user can add to are kept: their own and collaborative ones.
+        // Followed playlists would fail on the first click.
+        internal static PlaylistPage ParsePlaylistPage(string json, string userId)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+
+            using (JsonDocument document = JsonDocument.Parse(json))
+            {
+                JsonElement root = document.RootElement;
+                var page = new PlaylistPage();
+                if (root.ValueKind != JsonValueKind.Object) return page;
+
+                if (root.TryGetProperty("next", out JsonElement next) && next.ValueKind == JsonValueKind.String)
+                {
+                    page.NextUrl = next.GetString();
+                }
+
+                if (!root.TryGetProperty("items", out JsonElement items) || items.ValueKind != JsonValueKind.Array)
+                {
+                    return page;
+                }
+
+                foreach (JsonElement playlist in items.EnumerateArray())
+                {
+                    if (playlist.ValueKind != JsonValueKind.Object) continue;
+                    string id = ReadString(playlist, "id");
+                    if (string.IsNullOrEmpty(id)) continue;
+
+                    string ownerId = string.Empty;
+                    if (playlist.TryGetProperty("owner", out JsonElement owner) &&
+                        owner.ValueKind == JsonValueKind.Object)
+                    {
+                        ownerId = ReadString(owner, "id");
+                    }
+
+                    bool collaborative = ReadBool(playlist, "collaborative", false);
+                    bool owned = !string.IsNullOrEmpty(userId) &&
+                                 string.Equals(ownerId, userId, StringComparison.Ordinal);
+                    if (!collaborative && !owned) continue;
+
+                    page.Items.Add(new PlaylistInfo
+                    {
+                        Id = id,
+                        Name = ReadString(playlist, "name"),
+                        OwnerId = ownerId,
+                        SnapshotId = ReadString(playlist, "snapshot_id"),
+                        Collaborative = collaborative,
+                        Editable = true
+                    });
+                }
+
+                return page;
+            }
+        }
+
+        internal static List<TrackInfo> ParseSearchTracks(string json)
+        {
+            var tracks = new List<TrackInfo>();
+            if (string.IsNullOrEmpty(json)) return tracks;
+
+            using (JsonDocument document = JsonDocument.Parse(json))
+            {
+                JsonElement root = document.RootElement;
+                if (!root.TryGetProperty("tracks", out JsonElement container) ||
+                    container.ValueKind != JsonValueKind.Object ||
+                    !container.TryGetProperty("items", out JsonElement items) ||
+                    items.ValueKind != JsonValueKind.Array)
+                {
+                    return tracks;
+                }
+
+                foreach (JsonElement item in items.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    string id = ReadString(item, "id");
+                    if (string.IsNullOrEmpty(id)) continue;
+                    tracks.Add(new TrackInfo
+                    {
+                        HasSession = true,
+                        Title = ReadString(item, "name"),
+                        Artist = ReadArtists(item),
+                        DurationMs = ReadInt(item, "duration_ms", 0),
+                        SpotifyId = id
+                    });
+                }
+            }
+
+            return tracks;
+        }
+
+        internal static string PickBestMatch(TrackInfo card, List<TrackInfo> candidates)
+        {
+            if (card == null || candidates == null) return null;
+            foreach (TrackInfo candidate in candidates)
+            {
+                if (!string.IsNullOrEmpty(candidate.SpotifyId) && SameTrack(card, candidate))
+                {
+                    return candidate.SpotifyId;
+                }
+            }
+            return null;
+        }
+
+        internal static bool SameTrack(TrackInfo left, TrackInfo right)
+        {
+            if (left == null || right == null) return false;
+
+            string leftTitle = Theme.Normalize(left.Title);
+            string rightTitle = Theme.Normalize(right.Title);
+            if (leftTitle.Length == 0 || rightTitle.Length == 0) return false;
+            if (!string.Equals(leftTitle, rightTitle, StringComparison.Ordinal))
+            {
+                // Search results often append "(feat. …)" or a remaster note to the title. Only a
+                // meaningful part of the title may differ; the artist and length still have to fit.
+                string shorter = leftTitle.Length <= rightTitle.Length ? leftTitle : rightTitle;
+                string longer = leftTitle.Length <= rightTitle.Length ? rightTitle : leftTitle;
+                if (shorter.Length < 4 || longer.IndexOf(shorter, StringComparison.Ordinal) < 0)
+                {
+                    return false;
+                }
+            }
+
+            if (!ArtistsOverlap(left.Artist, right.Artist)) return false;
+
+            if (left.DurationMs > 0 && right.DurationMs > 0 &&
+                Math.Abs(left.DurationMs - right.DurationMs) > 5000)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        internal static List<string> ArtistNames(string artist)
+        {
+            var names = new List<string>();
+            if (string.IsNullOrWhiteSpace(artist)) return names;
+
+            string text = artist;
+            int featured = text.IndexOf(" feat", StringComparison.OrdinalIgnoreCase);
+            if (featured > 0) text = text.Substring(0, featured);
+
+            foreach (string part in text.Split(new[] { ',', '&', ';', '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string name = Theme.Normalize(part);
+                if (name.Length > 0) names.Add(name);
+            }
+            return names;
+        }
+
+        private static bool ArtistsOverlap(string left, string right)
+        {
+            List<string> leftNames = ArtistNames(left);
+            List<string> rightNames = ArtistNames(right);
+            if (leftNames.Count == 0 || rightNames.Count == 0) return true;
+
+            foreach (string leftName in leftNames)
+            {
+                foreach (string rightName in rightNames)
+                {
+                    if (string.Equals(leftName, rightName, StringComparison.Ordinal)) return true;
+                }
+            }
+            return false;
+        }
+
+        internal static string BuildSearchQuery(TrackInfo card)
+        {
+            if (card == null) return string.Empty;
+            string title = (card.Title ?? string.Empty).Replace('"', ' ').Trim();
+            string artist = (card.Artist ?? string.Empty).Replace('"', ' ').Trim();
+            string query = (title + " " + artist).Trim();
+            while (query.Contains("  ")) query = query.Replace("  ", " ");
+            return query;
         }
 
         internal static PlayerCommandOutcome ClassifyPlayerCommand(HttpStatusCode status)
@@ -684,6 +1336,7 @@ namespace NowPlaying
                             Title = "Advertisement",
                             Artist = "Spotify",
                             Album = string.Empty,
+                            SpotifyId = string.Empty,
                             IsPlaying = isPlaying,
                             Progress = 0,
                             DeviceName = deviceName,
@@ -721,6 +1374,15 @@ namespace NowPlaying
                     ? Math.Max(0, Math.Min(1, (double)progressMs / durationMs))
                     : 0;
 
+                // Only playable tracks can be saved or added to a playlist. Local files and
+                // podcast episodes carry no usable track id.
+                string itemId = ReadString(item, "id");
+                string itemType = ReadString(item, "type");
+                bool isLocal = ReadBool(item, "is_local", false);
+                string spotifyId = !isLocal && string.Equals(itemType, "track", StringComparison.OrdinalIgnoreCase)
+                    ? itemId
+                    : string.Empty;
+
                 bool disallowPausing = IsDisallowed(root, "pausing");
                 bool disallowResuming = IsDisallowed(root, "resuming");
                 bool disallowNext = IsDisallowed(root, "skipping_next");
@@ -736,6 +1398,8 @@ namespace NowPlaying
                     Year = ReleaseYearLookup.ParseDateYear(releaseDate),
                     IsPlaying = isPlaying,
                     Progress = progress,
+                    DurationMs = durationMs,
+                    SpotifyId = spotifyId,
                     DeviceName = deviceName,
                     CoverUrl = coverUrl,
                     CanTogglePlayPause = isPlaying ? !disallowPausing : !disallowResuming,
