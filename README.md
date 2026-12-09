@@ -15,7 +15,7 @@ The card shows the album cover, song title, artist, album, release year (when it
 
 - Lives in the Windows notification area (system tray); no browser tab or console window.
 - With the Spotify API as the source, everything comes from the Spotify Web API: metadata, covers, progress, and controls. This works with the **web player** and playback on your **phone**, not just the desktop app.
-- **Settings → Source & display** chooses between **Spotify API (when connected)** and **Local session**. Choosing Local stops API polling but keeps the connected account for when you switch back.
+- **Settings → Source & display** chooses between **Spotify API (when connected)** and **Local session**. Choosing Local stops API polling but keeps the connected account for when you switch back; Liked Songs and playlists still work on demand.
 - While the API source is active, polls the Web API every 5 seconds while the card is visible and every 10 seconds while hidden, and honours Spotify’s rate-limit backoff.
 - Disk cache for album covers, title, artist, album, and release year, keyed by track. Repeated tracks do not re-download covers or re-resolve metadata, including after a restart.
 - Windows media-session events trigger immediate updates for the desktop app. Spotify’s Web API has no push/webhook events, so phone and web-player changes are detected by the API poll.
@@ -23,9 +23,10 @@ The card shows the album cover, song title, artist, album, release year (when it
 - Without a Spotify connection, or with **Local session** selected, it uses the local Windows media session (desktop app only).
 - Shows album art, song, artist, album, playback progress, and playback state.
 - Previous, play/pause, and next buttons, using the Web API or the local media session according to the selected source.
+- A heart button saves the current track to **Liked Songs** and fills in green when it is saved; clicking it again removes the track. A plus button opens a cached list of your playlists and adds the current track to the one you pick. When at least one of those playlists already contains the track, the plus becomes a green circle with a check, and every playlist that contains it carries the same green sign in the list.
 - When the Web API is the source, the exact release date and highest-resolution album cover come from the Spotify API.
 - In local mode, release-year lookup uses Deezer's public API (on by default, no account).
-- Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; a pinned card is also shown again and kept on top when the app starts; **Settings** opens the settings dialog, including the now-playing source.
+- Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; a pinned card is also shown again and kept on top when the app starts; **Open Spotify** launches Spotify; **Settings** opens the settings dialog, including the now-playing source.
 - Adjustable window opacity from **0% (invisible) to 100% (fully opaque)** with a live-preview slider in Settings.
 - Album art as the tray icon, with a pause overlay.
 - Drag the card where you want it, or let it hide when it loses focus.
@@ -48,7 +49,7 @@ dist\NowPlaying.exe
 
 Or download the latest installer from [Releases](https://github.com/hwfo/now-playing/releases).
 
-Click the tray icon once to show the card, click it again to hide it. Right-click for the tray menu. The card has previous, play/pause, and next buttons; they are disabled when Spotify reports that the action is not available. The top-right menu contains **Always on top** and **Settings**.
+Click the tray icon once to show the card, click it again to hide it. Right-click for the tray menu. The card has previous, play/pause, and next buttons; they are disabled when Spotify reports that the action is not available. The right edge of the card holds the menu button, the heart (Liked Songs) and the plus (add to a playlist). The top-right menu contains **Always on top** and **Settings**.
 
 To build it yourself:
 
@@ -147,10 +148,15 @@ The app requests:
 - `user-read-currently-playing`
 - `user-read-playback-state`
 - `user-modify-playback-state` (for previous/play-pause/next)
+- `user-read-private`
+- `user-library-read` and `user-library-modify` (for Liked Songs)
+- `playlist-read-private`, `playlist-read-collaborative`, `playlist-modify-public` and `playlist-modify-private` (for the playlist list and adding to a playlist)
 
-Playback control requires **Spotify Premium**. Reading the current track works for free accounts.
+Playback control requires **Spotify Premium**. Reading the current track, Liked Songs and playlists work for free accounts.
 
-If you connected Spotify with an older build, disconnect and reconnect once so Spotify grants the playback-control scope.
+The app uses Spotify's generic library endpoint (`/me/library`) and the playlist items endpoint (`/playlists/{id}/items`). The older per-type endpoints (`/me/tracks`, `/playlists/{id}/tracks`) were replaced by Spotify in February 2026 and now answer `403` for apps in development mode, so do not switch back to them.
+
+If you connected Spotify with an older build, reconnect once so Spotify grants the scopes this version uses. The app offers **Reconnect Spotify…** in the tray menu and marks the missing permissions in **Settings**.
 
 ## Release year and album cover
 
@@ -168,6 +174,10 @@ The app keeps a disk cache in `%LOCALAPPDATA%\NowPlaying\cache` (or `%APPDATA%\N
 
 Entries are keyed by track. The cache persists across restarts, is capped at 300 tracks / 80 MB, and is trimmed oldest-first. It avoids re-downloading covers and re-resolving year metadata for tracks you have played before. It does **not** remove the need to poll the API to detect a track change; the Web API remains the live source.
 
+The playlist list shown by the plus button is cached separately in `%APPDATA%\NowPlaying\playlists.json` for an hour, with a **Refresh list** item in the menu. Only playlists you own or can collaborate on are listed, because Spotify refuses additions to followed playlists.
+
+Which playlists contain a track is kept in `%APPDATA%\NowPlaying\playlist-membership.json`. Spotify has no endpoint that answers that question, so each editable playlist is read once per `snapshot_id` from `GET /playlists/{id}/items`. The first read happens when the playlist menu is opened; after that the green signs and the plus button are answered from the local cache, and a track change does not start a fresh playlist scan. The read is deliberately slow (one request every 1.5 seconds) so it cannot starve the now-playing poll, and a very large playlist collection is indexed in batches that continue on the next menu open.
+
 ## Privacy
 
 See [PRIVACY.md](PRIVACY.md) for the full policy.
@@ -176,6 +186,7 @@ See [PRIVACY.md](PRIVACY.md) for the full policy.
 - With the local Windows media session (no connection, or **Local session** selected), now-playing data stays on the machine.
 - In local mode, if **Look up release year online** is enabled, the song title, artist, and album are sent to `deezer.com`.
 - The Spotify refresh token is encrypted with Windows DPAPI under your user account; the config file is `%APPDATA%\NowPlaying\config.json`.
+- The playlist membership cache stores the Spotify track ids of your editable playlists in `%APPDATA%\NowPlaying\playlist-membership.json`.
 - No analytics or telemetry.
 
 ## Project layout
@@ -199,6 +210,8 @@ src/
   SpotifyClient.cs       PKCE OAuth + Spotify Web API playback metadata/controls
   ReleaseYearLookup.cs   Deezer release-year lookup
   AppConfig.cs           JSON settings + DPAPI token storage
+  PlaylistCache.cs       cached list of the user's editable playlists
+  PlaylistMembershipCache.cs  track ids per playlist, used for the green checks
   TrayIconFactory.cs     tray icons
   UiControls.cs          small owner-drawn WinForms controls
   Theme.cs               colors, fonts, helpers
@@ -213,7 +226,13 @@ docs/now-playing.png     screenshot
 Start playback on any Spotify device (desktop app, web player, or phone). With Spotify connected, the app follows the account's active playback. Without a connection it only sees the local desktop app. If a track recently changed, wait a second; the app polls once per second.
 
 **Playback buttons do nothing**
-Playback control requires Spotify Premium and an active device. If you connected before playback-control support was added, open **Settings**, disconnect, and reconnect to grant the new scope.
+Playback control requires Spotify Premium and an active device. If you connected before playback-control support was added, open **Settings** and click **Reconnect Spotify** to grant the new scope.
+
+**The heart or plus button is greyed out**
+Both need a connected account with the library and playlist scopes. Open **Settings**: the status line says **Reconnect to grant the new permissions** when the stored token is older. Click **Reconnect Spotify** once; no changes to the Spotify dashboard app are needed.
+
+**“Couldn't find this song on Spotify”**
+In **Local session** mode Windows gives no Spotify track id, so the app asks the Web API for the current track and matches it by title, artist and length; if that fails it searches Spotify and only accepts a close match. Make sure the Spotify source or the same playback is reachable, then try again.
 
 **The card says “LOCAL”**
 The app is reading the Windows media session rather than the Web API. This happens when **Local session** is selected in **Settings**, when Spotify is not connected, or while the Web API is rate-limited/unavailable. If it is not intentional, set the source in **Settings → Source & display** to **Spotify API (when connected)**. While the API is temporarily limited, it will switch back to **`API`** automatically when Spotify allows requests again.

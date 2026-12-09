@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Threading.Tasks;
@@ -11,6 +12,8 @@ namespace NowPlaying
     {
         private readonly AppConfig _config;
         private readonly MediaCache _cache;
+        private readonly PlaylistCache _playlists;
+        private readonly PlaylistMembershipCache _membership;
         private readonly MediaSessionReader _reader;
         private readonly SpotifyClient _spotify;
         private readonly ReleaseYearLookup _yearLookup;
@@ -28,6 +31,7 @@ namespace NowPlaying
         private Icon _currentTrayIcon;
         private string _trayIconKey;
         private bool _polling;
+        private bool _pollPending;
         private bool _disposed;
         private bool _settingsOpen;
         private DateTime _apiRetryUtc = DateTime.MinValue;
@@ -35,6 +39,19 @@ namespace NowPlaying
         private bool _transportBusy;
         private bool _wasUsingApi;
         private bool _apiGapHeld;
+        private bool _likeBusy;
+        private bool _playlistsLoading;
+        private bool _membershipLoading;
+        private bool _membershipResolving;
+
+        // A large playlist collection is indexed in batches. Opening the menu again continues
+        // where the previous batch stopped, because each finished playlist is saved by snapshot.
+        private const int MembershipPlaylistsPerRefresh = 40;
+        private string _likeKey;
+        private string _likeSpotifyId;
+        private string _resolvedTrackId;
+        private string _resolvedTrackKey;
+        private string _resolvedTrackSource;
 
         private enum TransportCommand
         {
@@ -50,20 +67,30 @@ namespace NowPlaying
             _cache = new MediaCache();
             _reader = new MediaSessionReader();
             _spotify = new SpotifyClient(_config, _cache);
-            _wasUsingApi = _config.ShouldUseSpotifyApi(_spotify.IsConnected);
+            _wasUsingApi = UsingApi;
             Log.Information("Metadata source: {Source}",
                 _wasUsingApi ? "Spotify Web API" : "Windows media session");
             _yearLookup = new ReleaseYearLookup { Enabled = _config.LookUpReleaseYear };
+            _playlists = new PlaylistCache();
+            _membership = new PlaylistMembershipCache();
+            _membership.Prune(PlaylistIds(_playlists.Snapshot()));
             _form = new NowPlayingForm(_config);
             var formHandle = _form.Handle; // create the window handle so second-instance signals work while hidden
             _form.SettingsRequested += delegate { OpenSettings(); };
+            _form.OpenSpotifyRequested += delegate { OpenSpotify(); };
             _form.PreviousRequested += delegate { RunTransport(TransportCommand.Previous); };
             _form.PlayPauseRequested += delegate { RunTransport(TransportCommand.PlayPause); };
             _form.NextRequested += delegate { RunTransport(TransportCommand.Next); };
+            _form.LikeRequested += delegate { ToggleLike(); };
+            _form.PlaylistsRequested += delegate { ShowPlaylists(false); };
+            _form.PlaylistsRefreshRequested += delegate { ShowPlaylists(true); };
+            _form.PlaylistChosen += delegate(object sender, PlaylistInfo playlist) { AddToPlaylist(playlist); };
+            UpdateLibraryState();
             _reader.Changed += delegate
             {
                 if (_disposed || _form.IsDisposed) return;
-                if ((DateTime.UtcNow - _lastEventPollUtc).TotalMilliseconds < 1000) return;
+                double sinceLast = (DateTime.UtcNow - _lastEventPollUtc).TotalMilliseconds;
+                if (PollPolicy.SkipsEventPoll(UsingApi, sinceLast)) return;
                 _lastEventPollUtc = DateTime.UtcNow;
                 try
                 {
@@ -73,13 +100,7 @@ namespace NowPlaying
                 {
                 }
             };
-            _form.VisibilityChanged += delegate
-            {
-                if (_timer != null)
-                {
-                    _timer.Interval = _form.Visible ? 5000 : 10000;
-                }
-            };
+            _form.VisibilityChanged += delegate { ApplyPollInterval(); };
 
             _defaultIcon = TrayIconFactory.CreateDefault();
             _currentTrayIcon = _defaultIcon;
@@ -145,18 +166,7 @@ namespace NowPlaying
             };
 
             var openSpotify = new ToolStripMenuItem("Open Spotify");
-            openSpotify.Click += delegate
-            {
-                try
-                {
-                    Process.Start(new ProcessStartInfo("spotify:") { UseShellExecute = true });
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Could not open Spotify.\n\n" + ex.Message,
-                        "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            };
+            openSpotify.Click += delegate { OpenSpotify(); };
 
             var exitItem = new ToolStripMenuItem("Exit");
             exitItem.Click += delegate { ExitApp(); };
@@ -182,21 +192,16 @@ namespace NowPlaying
                 ContextMenuStrip = _menu
             };
             _notifyIcon.MouseClick += NotifyMouseClick;
-            _notifyIcon.MouseDown += delegate { _form.NotifyTrayClick(); };
-            _notifyIcon.DoubleClick += delegate
-            {
-                _form.NotifyTrayClick();
-                ShowCardFromTray();
-            };
+            _notifyIcon.DoubleClick += NotifyMouseDoubleClick;
 
-            _timer = new Timer { Interval = 5000 };
+            _timer = new Timer();
             _timer.Tick += delegate
             {
                 _form.EnsureTopMost();
                 BeginPoll();
             };
+            ApplyPollInterval();
             _timer.Start();
-            if (!_form.Visible) _timer.Interval = 10000;
 
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
 
@@ -217,7 +222,8 @@ namespace NowPlaying
             if (_wasUsingApi && _spotify.NeedsReconnect)
             {
                 _notifyIcon.BalloonTipTitle = "Spotify permission update";
-                _notifyIcon.BalloonTipText = "Reconnect Spotify in Settings to enable previous, play/pause and next.";
+                _notifyIcon.BalloonTipText =
+                    "Reconnect Spotify in Settings to enable playback controls, Liked Songs and playlists.";
                 _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
                 _notifyIcon.ShowBalloonTip(6000);
             }
@@ -236,11 +242,7 @@ namespace NowPlaying
                 _form.BeginInvoke(new Action(delegate
                 {
                     if (settings) OpenSettings();
-                    else
-                    {
-                        _form.NotifyTrayClick();
-                        ShowCardFromTray();
-                    }
+                    else ShowCardFromTray();
                 }));
             }
             catch (Exception ex)
@@ -265,6 +267,19 @@ namespace NowPlaying
             var ignored = PollAsync();
         }
 
+        // The Web API is rate limited, the local media session is not: the polling cadence and
+        // the way events are combined with polls depend on which source is in use.
+        private bool UsingApi
+        {
+            get { return _config.ShouldUseSpotifyApi(_spotify.IsConnected); }
+        }
+
+        private void ApplyPollInterval()
+        {
+            if (_timer == null || _form == null) return;
+            _timer.Interval = PollPolicy.IntervalMs(UsingApi, _form.Visible);
+        }
+
         // The first run introduces the card. Later runs restore it when asked to or when it is
         // pinned: "Always on top" is meaningless if the card is left hidden after sign-in.
         internal static bool ShouldShowCardAtStartup(AppConfig config, bool showOnStart)
@@ -281,7 +296,7 @@ namespace NowPlaying
             try
             {
                 PlayerCommandOutcome outcome;
-                if (_config.ShouldUseSpotifyApi(_spotify.IsConnected))
+                if (UsingApi)
                 {
                     switch (command)
                     {
@@ -353,12 +368,19 @@ namespace NowPlaying
 
         private async Task PollAsync()
         {
-            if (_polling || _disposed) return;
+            if (_disposed) return;
+            if (_polling)
+            {
+                // A local change that lands during a poll is not lost: it runs one more poll as
+                // soon as this one finishes. The API keeps dropping it to protect the quota.
+                if (PollPolicy.QueuesFollowUp(UsingApi)) _pollPending = true;
+                return;
+            }
             _polling = true;
             try
             {
                 TrackInfo info;
-                if (_config.ShouldUseSpotifyApi(_spotify.IsConnected))
+                if (UsingApi)
                 {
                     if (DateTime.UtcNow < _apiRetryUtc) return;
                     info = await _spotify.GetNowPlayingAsync();
@@ -435,6 +457,8 @@ namespace NowPlaying
 
                 _lastInfo = info;
                 _form.UpdateTrack(info);
+                UpdateLikeState(info);
+                UpdateMembershipState(info);
                 UpdateTray(info);
 
                 if (info.HasSession && _config.LookUpReleaseYear && !info.Year.HasValue &&
@@ -450,6 +474,11 @@ namespace NowPlaying
             finally
             {
                 _polling = false;
+                if (_pollPending && !_disposed)
+                {
+                    _pollPending = false;
+                    BeginPoll();
+                }
             }
         }
 
@@ -528,7 +557,8 @@ namespace NowPlaying
                     tooltip += " \u00B7 " + info.DeviceName;
                 }
             }
-            _notifyIcon.Text = Theme.Truncate(tooltip, 63);
+            string text = Theme.Truncate(tooltip, 63);
+            if (!string.Equals(_notifyIcon.Text, text, StringComparison.Ordinal)) _notifyIcon.Text = text;
 
             if (!_config.UseAlbumArtTrayIcon || !info.HasCover)
             {
@@ -573,7 +603,6 @@ namespace NowPlaying
         private void NotifyMouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            _form.NotifyTrayClick();
             if (_form.Visible)
             {
                 if (_form.Pinned)
@@ -583,16 +612,451 @@ namespace NowPlaying
                 }
                 _form.HideCard();
             }
-            else
+            else if (!_form.WasJustHiddenByDeactivation())
             {
+                // Clicking the tray icon deactivates and hides the card before this event runs;
+                // that hide was the click's toggle, so the card must not be shown again.
                 ShowCardFromTray();
             }
+        }
+
+        // WinForms reports a double-click as one MouseClick plus a DoubleClick, so the click has
+        // already toggled the card. The second press also hands the foreground back to the
+        // taskbar, so only the activation is restored here: showing the card again would hide it
+        // and immediately bring it back (the old flicker).
+        private void NotifyMouseDoubleClick(object sender, EventArgs e)
+        {
+            if (_form.Visible) _form.ActivateCard();
         }
 
         private void ShowCardFromTray()
         {
             _form.ShowCard();
             BeginPoll();
+        }
+
+        private void UpdateLibraryState()
+        {
+            _form.SetLibraryState(_spotify.IsConnected, _spotify.CanManageLibrary,
+                _spotify.CanManagePlaylists);
+            // Newly granted scopes make the saved state worth checking again.
+            _likeSpotifyId = null;
+
+            if (!_spotify.IsConnected || !_spotify.CanManagePlaylists)
+            {
+                _form.SetPlaylistMembership(null);
+            }
+            else
+            {
+                UpdateMembershipState(_lastInfo);
+            }
+        }
+
+        // The playlist index answers from local data only. Reading every playlist on every
+        // track change would exhaust the API quota, so a refresh is started from the playlist
+        // menu, where the checks are actually shown.
+        private void UpdateMembershipState(TrackInfo info)
+        {
+            string trackId = MembershipTrackId(info);
+            if (string.IsNullOrEmpty(trackId))
+            {
+                _form.SetPlaylistMembership(null);
+                return;
+            }
+
+            _form.SetPlaylistMembership(
+                _membership.PlaylistsContaining(_playlists.Snapshot(), trackId));
+        }
+
+        // In local-session mode the card has no Spotify id. The menu resolves one and keeps it
+        // here for the same track, so the plus and the checks can stay in sync until it changes.
+        private string MembershipTrackId(TrackInfo info)
+        {
+            if (info == null) return null;
+            if (!string.IsNullOrEmpty(info.SpotifyId)) return info.SpotifyId;
+            if (string.IsNullOrEmpty(_resolvedTrackId)) return null;
+            if (!string.Equals(info.Key, _resolvedTrackKey, StringComparison.Ordinal)) return null;
+            if (!string.Equals(info.Source ?? string.Empty, _resolvedTrackSource ?? string.Empty,
+                    StringComparison.Ordinal))
+            {
+                return null;
+            }
+            return _resolvedTrackId;
+        }
+
+        // The heart is only accurate when the Web API supplied a track id. In local-session mode
+        // the state stays unknown until the playlist menu or the first click resolves the id.
+        private void UpdateLikeState(TrackInfo info)
+        {
+            string key = info != null && info.HasSession
+                ? (info.Source ?? string.Empty) + "|" + info.Key
+                : string.Empty;
+            if (!string.Equals(key, _likeKey, StringComparison.Ordinal))
+            {
+                _likeKey = key;
+                _likeSpotifyId = null;
+                if (_form.LikeState != null) _form.SetLikeState(null);
+            }
+
+            string trackId = info == null ? null : info.SpotifyId;
+            if (string.IsNullOrEmpty(trackId)) return;
+            if (!_spotify.CanManageLibrary) return;
+            if (string.Equals(trackId, _likeSpotifyId, StringComparison.Ordinal)) return;
+            _likeSpotifyId = trackId;
+            var ignored = CheckLikeStateAsync(trackId);
+        }
+
+        private async Task CheckLikeStateAsync(string trackId)
+        {
+            bool? saved = await _spotify.IsTrackSavedAsync(trackId);
+            if (_disposed || saved == null) return;
+            if (_lastInfo == null || !string.Equals(_lastInfo.SpotifyId, trackId, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _form.SetLikeState(saved);
+        }
+
+        private async void ToggleLike()
+        {
+            if (_likeBusy || _disposed) return;
+            TrackInfo info = _lastInfo;
+            if (info == null || !info.HasSession) return;
+
+            if (!_spotify.IsConnected)
+            {
+                ShowBalloon("Spotify", "Connect Spotify in Settings to like songs.", ToolTipIcon.Info);
+                return;
+            }
+            if (!_spotify.CanManageLibrary)
+            {
+                ShowBalloon("Spotify", "Reconnect Spotify in Settings to allow liking songs.",
+                    ToolTipIcon.Info);
+                return;
+            }
+
+            _likeBusy = true;
+            _form.SetLikeBusy(true);
+            try
+            {
+                string trackId = await _spotify.FindTrackIdAsync(info);
+                if (string.IsNullOrEmpty(trackId))
+                {
+                    ShowBalloon("Now Playing", "Couldn't find this song on Spotify.", ToolTipIcon.Warning);
+                    return;
+                }
+                if (!IsStillCurrent(info)) return;
+
+                bool? saved = _form.LikeState;
+                if (saved == null)
+                {
+                    // In local-session mode the saved state was never checked. The first click only
+                    // adds: a track that turns out to be saved must not be removed by accident.
+                    bool? existing = await _spotify.IsTrackSavedAsync(trackId);
+                    if (!IsStillCurrent(info)) return;
+                    if (existing == true)
+                    {
+                        _form.SetLikeState(true);
+                        ShowBalloon("Now Playing", info.Title + " is already in Liked Songs.",
+                            ToolTipIcon.Info);
+                        return;
+                    }
+                }
+
+                bool add = saved != true;
+                SpotifyActionOutcome outcome = await _spotify.SetTrackSavedAsync(trackId, add);
+                if (outcome == SpotifyActionOutcome.Accepted)
+                {
+                    _form.SetLikeState(add);
+                    Log.Information("{Action} {Title} \u2014 {Artist}", add ? "Liked" : "Unliked",
+                        info.Title, info.Artist);
+                }
+                else
+                {
+                    ReportActionFailure(outcome, "update Liked Songs");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Liking the current track failed");
+                ShowBalloon("Spotify", "Could not update Liked Songs.", ToolTipIcon.Warning);
+            }
+            finally
+            {
+                _likeBusy = false;
+                if (!_disposed) _form.SetLikeBusy(false);
+            }
+        }
+
+        private async void ShowPlaylists(bool forceRefresh)
+        {
+            if (_playlistsLoading || _disposed) return;
+            if (!_spotify.IsConnected)
+            {
+                ShowBalloon("Spotify", "Connect Spotify in Settings to add songs to a playlist.",
+                    ToolTipIcon.Info);
+                return;
+            }
+            if (!_spotify.CanManagePlaylists)
+            {
+                ShowBalloon("Spotify", "Reconnect Spotify in Settings to use playlists.",
+                    ToolTipIcon.Info);
+                return;
+            }
+
+            List<PlaylistInfo> cached = _playlists.Snapshot();
+            if (!forceRefresh && cached.Count > 0 && _playlists.IsFresh(DateTime.UtcNow))
+            {
+                ShowPlaylistMenuAndRefresh(cached);
+                return;
+            }
+
+            _playlistsLoading = true;
+            try
+            {
+                List<PlaylistInfo> fetched = await _spotify.GetEditablePlaylistsAsync();
+                if (_disposed) return;
+                if (fetched == null)
+                {
+                    if (cached.Count > 0)
+                    {
+                        ShowPlaylistMenuAndRefresh(cached);
+                        ShowBalloon("Now Playing", "Could not refresh your playlists; showing the saved list.",
+                            ToolTipIcon.Warning);
+                    }
+                    else
+                    {
+                        ShowBalloon("Now Playing", "Could not load your playlists from Spotify.",
+                            ToolTipIcon.Warning);
+                    }
+                    return;
+                }
+
+                _playlists.Update(fetched);
+                _membership.Prune(PlaylistIds(fetched));
+                ShowPlaylistMenuAndRefresh(fetched);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Loading the playlists failed");
+                ShowBalloon("Now Playing", "Could not load your playlists from Spotify.",
+                    ToolTipIcon.Warning);
+            }
+            finally
+            {
+                _playlistsLoading = false;
+            }
+        }
+
+        private void ShowPlaylistMenuAndRefresh(List<PlaylistInfo> playlists)
+        {
+            TrackInfo info = _lastInfo;
+            UpdateMembershipState(info);
+            _form.ShowPlaylistMenu(playlists);
+
+            // Show the cached checks immediately, then fill in the playlists whose
+            // snapshot_id changed. The menu repaints each check as it arrives.
+            if (_membershipLoading || _membershipResolving || _disposed) return;
+            if (!_spotify.IsConnected || !_spotify.CanManagePlaylists) return;
+            if (info == null || !info.HasSession) return;
+
+            if (!string.IsNullOrEmpty(info.SpotifyId))
+            {
+                var ignored = RefreshMembershipAsync(playlists);
+            }
+            else
+            {
+                // The Windows media session does not expose a Spotify track id. Resolve it the
+                // same way the heart and the add action do, then fill in the checks.
+                var ignored = ResolveMembershipAsync(info, playlists);
+            }
+        }
+
+        private async Task ResolveMembershipAsync(TrackInfo info, List<PlaylistInfo> playlists)
+        {
+            _membershipResolving = true;
+            try
+            {
+                string trackId = await _spotify.FindTrackIdAsync(info);
+                if (_disposed || string.IsNullOrEmpty(trackId) || !IsStillCurrent(info)) return;
+
+                _resolvedTrackId = trackId;
+                _resolvedTrackKey = info.Key;
+                _resolvedTrackSource = info.Source;
+                _form.SetPlaylistMembership(
+                    _membership.PlaylistsContaining(_playlists.Snapshot(), trackId));
+
+                // The local session also hides the Liked Songs state. Resolving the id is the
+                // natural moment to fill the heart in too.
+                if (_spotify.CanManageLibrary)
+                {
+                    bool? saved = await _spotify.IsTrackSavedAsync(trackId);
+                    if (saved.HasValue && !_likeBusy && !_disposed && IsStillCurrent(info))
+                    {
+                        _likeSpotifyId = trackId;
+                        _form.SetLikeState(saved);
+                    }
+                }
+
+                await RefreshMembershipAsync(playlists);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not resolve the current track for the playlist checks");
+            }
+            finally
+            {
+                _membershipResolving = false;
+            }
+        }
+
+        // The index is global, so a scan keeps going when the track changes. Each playlist is
+        // read once per snapshot; after that every track is answered from local data.
+        private async Task RefreshMembershipAsync(List<PlaylistInfo> playlists)
+        {
+            if (_membershipLoading) return;
+            _membershipLoading = true;
+            try
+            {
+                int scanned = 0;
+                foreach (PlaylistInfo playlist in playlists)
+                {
+                    if (_disposed) break;
+                    if (_membership.HasCompleteData(playlist.Id, playlist.SnapshotId)) continue;
+                    if (_spotify.IsRateLimited) break;
+                    if (scanned >= MembershipPlaylistsPerRefresh) break;
+                    scanned++;
+
+                    HashSet<string> ids = await _spotify.GetPlaylistTrackIdsAsync(playlist.Id);
+                    if (_disposed) break;
+                    if (ids == null)
+                    {
+                        if (_spotify.IsRateLimited) break;
+                        continue;
+                    }
+
+                    _membership.Update(playlist.Id, playlist.SnapshotId, ids);
+                    UpdateMembershipState(_lastInfo);
+
+                    // Keep the burst small enough that the regular now-playing poll still
+                    // gets its turn; Spotify rate limits development-mode apps aggressively.
+                    await Task.Delay(1500);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Refreshing the playlist membership failed");
+            }
+            finally
+            {
+                _membershipLoading = false;
+            }
+        }
+
+        private static List<string> PlaylistIds(IEnumerable<PlaylistInfo> playlists)
+        {
+            var ids = new List<string>();
+            if (playlists == null) return ids;
+            foreach (PlaylistInfo playlist in playlists)
+            {
+                if (playlist != null && !string.IsNullOrEmpty(playlist.Id)) ids.Add(playlist.Id);
+            }
+            return ids;
+        }
+
+        private async void AddToPlaylist(PlaylistInfo playlist)
+        {
+            if (playlist == null || _disposed) return;
+            TrackInfo info = _lastInfo;
+            if (info == null || !info.HasSession) return;
+
+            try
+            {
+                string trackId = await _spotify.FindTrackIdAsync(info);
+                if (string.IsNullOrEmpty(trackId))
+                {
+                    ShowBalloon("Now Playing", "Couldn't find this song on Spotify.", ToolTipIcon.Warning);
+                    return;
+                }
+                if (!IsStillCurrent(info)) return;
+
+                SpotifyActionOutcome outcome = await _spotify.AddTrackToPlaylistAsync(playlist.Id, trackId);
+                if (_disposed) return;
+                if (outcome == SpotifyActionOutcome.Accepted)
+                {
+                    _membership.AddTrack(playlist.Id, trackId);
+                    if (IsStillCurrent(info))
+                    {
+                        _form.SetPlaylistMembership(
+                            _membership.PlaylistsContaining(_playlists.Snapshot(), trackId));
+                    }
+                    Log.Information("Added {Title} to the playlist {Playlist}", info.Title, playlist.Name);
+                    ShowBalloon("Added to playlist", info.Title + " \u2192 " + playlist.Name,
+                        ToolTipIcon.Info);
+                }
+                else
+                {
+                    ReportActionFailure(outcome, "add the song to a playlist");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Adding the track to a playlist failed");
+                ShowBalloon("Spotify", "Could not add the song to that playlist.", ToolTipIcon.Warning);
+            }
+        }
+
+        private bool IsStillCurrent(TrackInfo info)
+        {
+            return _lastInfo != null &&
+                   string.Equals(_lastInfo.Key, info.Key, StringComparison.Ordinal) &&
+                   string.Equals(_lastInfo.Source ?? string.Empty, info.Source ?? string.Empty,
+                       StringComparison.Ordinal);
+        }
+
+        private void ReportActionFailure(SpotifyActionOutcome outcome, string action)
+        {
+            string message;
+            switch (outcome)
+            {
+                case SpotifyActionOutcome.NotConnected:
+                    message = "Spotify is not connected. Open Settings and connect your account.";
+                    break;
+                case SpotifyActionOutcome.MissingPermission:
+                    message = "Spotify did not grant the permission this needs. Reconnect Spotify in Settings.";
+                    break;
+                case SpotifyActionOutcome.RateLimited:
+                    message = "Spotify is limiting requests. Try again in a minute.";
+                    break;
+                default:
+                    message = "Spotify did not accept the request.";
+                    break;
+            }
+
+            Log.Warning("Could not {Action}: {Outcome}", action, outcome);
+            ShowBalloon("Spotify", message, ToolTipIcon.Warning);
+        }
+
+        private void ShowBalloon(string title, string text, ToolTipIcon icon)
+        {
+            _notifyIcon.BalloonTipTitle = title;
+            _notifyIcon.BalloonTipText = text;
+            _notifyIcon.BalloonTipIcon = icon;
+            _notifyIcon.ShowBalloonTip(4000);
+        }
+
+        private void OpenSpotify()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("spotify:") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not open Spotify");
+                MessageBox.Show("Could not open Spotify.\n\n" + ex.Message,
+                    "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void OpenSettings()
@@ -630,19 +1094,24 @@ namespace NowPlaying
             _yearLookup.Enabled = _config.LookUpReleaseYear;
             _apiRetryUtc = DateTime.MinValue;
             _form.SetOpacity(_config.Opacity);
+            UpdateLibraryState();
 
-            bool useApi = _config.ShouldUseSpotifyApi(_spotify.IsConnected);
+            bool useApi = UsingApi;
             if (useApi != _wasUsingApi)
             {
                 _wasUsingApi = useApi;
+                _lastEventPollUtc = DateTime.MinValue;
+                _pollPending = false;
                 _lastInfo = TrackInfo.Empty();
                 _apiGapHeld = false;
                 _form.UpdateTrack(_lastInfo);
+                _form.SetPlaylistMembership(null);
                 UpdateTray(_lastInfo);
                 Log.Information("Metadata source changed to: {Source}",
                     useApi ? "Spotify Web API" : "Windows media session");
             }
 
+            ApplyPollInterval();
             RefreshMenuChecks();
         }
 

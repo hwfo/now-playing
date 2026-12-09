@@ -78,6 +78,38 @@ namespace NowPlaying
             }
         }
 
+        // The "already in your library" sign: a filled green circle with a dark check. The plus
+        // button and the playlist menu both use it so the meaning stays the same in both places.
+        public static void DrawCircleCheck(Graphics g, RectangleF bounds, Color fill, Color check)
+        {
+            float diameter = Math.Min(bounds.Width, bounds.Height);
+            if (diameter <= 1f) return;
+
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            var circle = new RectangleF(
+                bounds.X + (bounds.Width - diameter) / 2f,
+                bounds.Y + (bounds.Height - diameter) / 2f,
+                diameter, diameter);
+
+            using (var brush = new SolidBrush(fill))
+            {
+                g.FillEllipse(brush, circle);
+            }
+
+            using (var pen = new Pen(check, Math.Max(1.5f, diameter * 0.10f)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(circle.Left + diameter * 0.27f, circle.Top + diameter * 0.52f),
+                    new PointF(circle.Left + diameter * 0.44f, circle.Top + diameter * 0.69f),
+                    new PointF(circle.Left + diameter * 0.74f, circle.Top + diameter * 0.33f)
+                });
+            }
+        }
+
         public static string Truncate(string value, int maxLength)
         {
             if (string.IsNullOrEmpty(value)) return string.Empty;

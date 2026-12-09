@@ -140,10 +140,41 @@ namespace NowPlaying.Tests
             Assert.Equal("Advertisement", info.Title);
             Assert.Equal("Spotify", info.Artist);
             Assert.Equal(string.Empty, info.Album);
+            Assert.Equal(string.Empty, info.SpotifyId);
             Assert.Equal("Phone", info.DeviceName);
             Assert.True(info.CanTogglePlayPause);
             Assert.True(info.CanSkipNext);
             Assert.True(info.CanSkipPrevious);
+        }
+
+        [Fact]
+        public void ParseNowPlaying_KeepsTheTrackIdAndDuration()
+        {
+            const string json =
+                "{\"is_playing\":true,\"progress_ms\":0,\"item\":{\"id\":\"4uLU6hMCjMI75M1A2tKUQC\"," +
+                "\"type\":\"track\",\"is_local\":false,\"name\":\"Song\",\"duration_ms\":200000," +
+                "\"artists\":[{\"name\":\"Artist\"}],\"album\":{\"name\":\"Album\"}}}";
+
+            TrackInfo info = SpotifyClient.ParseNowPlaying(json);
+
+            Assert.Equal("4uLU6hMCjMI75M1A2tKUQC", info.SpotifyId);
+            Assert.Equal(200000, info.DurationMs);
+        }
+
+        [Theory]
+        [InlineData("\"id\":\"file-id\",\"type\":\"track\",\"is_local\":true")]
+        [InlineData("\"id\":\"episode-id\",\"type\":\"episode\"")]
+        [InlineData("\"type\":\"track\"")]
+        public void ParseNowPlaying_IgnoresIdsThatCannotBeSaved(string itemFields)
+        {
+            string json =
+                "{\"is_playing\":true,\"item\":{" + itemFields +
+                ",\"name\":\"Song\",\"duration_ms\":1000," +
+                "\"artists\":[{\"name\":\"Artist\"}],\"album\":{\"name\":\"Album\"}}}";
+
+            TrackInfo info = SpotifyClient.ParseNowPlaying(json);
+
+            Assert.Equal(string.Empty, info.SpotifyId ?? string.Empty);
         }
 
         [Theory]

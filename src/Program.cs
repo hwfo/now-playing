@@ -169,6 +169,9 @@ namespace NowPlaying
             {
                 form.CreateControl();
                 form.UpdateTrack(info);
+                // The preview shows the card as a connected account sees it.
+                form.SetLibraryState(true, true, true);
+                form.SetLikeState(false);
                 form.Show();
                 Application.DoEvents();
 

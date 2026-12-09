@@ -50,8 +50,18 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Opacity is **0 = invisible, 100 = fully opaque**. The default is 90.
 - Use `DarkCheckBox` for settings checkboxes. `FlatStyle.Flat` checkboxes render invisible checkmarks on the dark theme.
 - The now-playing card intentionally has no close button. Hide it with `Esc` or the tray icon; exit from the tray menu.
-- Keep **Always on top** and **Settings** in the single top-right card menu instead of adding separate icon buttons.
+- Keep **Always on top**, **Open Spotify**, and **Settings** in the single top-right card menu instead of adding separate icon buttons.
+- The card's right edge holds the menu, the Liked Songs heart and the playlist plus. Keep them in the free strip at `x = 376`; the text column ends at `x = 370` and must not be narrowed.
+- The playlist list comes from `PlaylistCache` and opens from the plus button; do not add a playlist picker to Settings. Only playlists the user owns or can collaborate on are listed.
+- The plus button becomes a green circle-check when at least one listed playlist contains the current track, and every such playlist carries the same green check in the menu. Membership comes from `PlaylistMembershipCache`; leave the plus as `+` while it is unknown, and record a successful add immediately.
+- Spotify has no "which playlists contain this track" endpoint. Build membership from `GET /playlists/{id}/items`, one playlist per `snapshot_id`, and only when the playlist menu is opened. Never scan every playlist on each poll; development-mode apps are rate limited aggressively.
+- Liked Songs needs the `user-library-read`/`user-library-modify` scopes and playlists need the `playlist-*` scopes, so adding a scope means existing connections must reconnect. `SpotifyClient.NeedsReconnect` checks every scope the app uses.
+- Use Spotify's generic endpoints: `PUT`/`DELETE /me/library?uris=spotify:track:…`, `GET /me/library/contains?uris=…` and `POST /playlists/{id}/items`. The per-type `/me/tracks` and `/playlists/{id}/tracks` endpoints answer `403` for development-mode apps since February 2026.
+- A local-session card has no Spotify track id: `SpotifyClient.FindTrackIdAsync` asks the Web API for the current item, matches it, and only then falls back to a search.
 - A pinned card must come back after a restart: `TrayAppContext.ShouldShowCardAtStartup` shows it at startup, and `NowPlayingForm.EnsureTopMost` re-asserts the `WS_EX_TOPMOST` window style. Do not rely on assigning `Form.TopMost` again — it is a no-op while the property already reads `true`.
+- A card shown from the tray or a second instance must take the foreground: `NowPlayingForm.ShowCard` calls `NativeMethods.ActivateForeground`, because Windows refuses `Form.Activate()` from a background process. A card that is only shown never receives `Deactivate`, so clicking elsewhere would no longer hide it.
+- A tray double-click is one `MouseClick` plus a `DoubleClick`: the click already toggles the card, so `TrayAppContext.NotifyMouseDoubleClick` only restores the foreground a second press took away. Showing the card there again makes it hide and reappear.
+- Clicking the tray icon deactivates the card before the click event arrives, so the deactivation may already have hidden it. `TrayAppContext.NotifyMouseClick` therefore asks `NowPlayingForm.WasJustHiddenByDeactivation` before showing it again, or the card would hide and immediately come back.
 - The title block is sized for two lines (`208x52`). Re-measure the title font before reducing that height.
 - Preserve the dark theme, owner-drawn controls, and the compact card layout.
 

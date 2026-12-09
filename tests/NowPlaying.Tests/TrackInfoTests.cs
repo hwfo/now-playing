@@ -58,6 +58,7 @@ namespace NowPlaying.Tests
             Assert.Equal(string.Empty, info.Artist);
             Assert.Equal(string.Empty, info.Album);
             Assert.Equal(0, info.Progress);
+            Assert.Equal(0, info.DurationMs);
             Assert.False(info.CanTogglePlayPause);
             Assert.False(info.CanSkipNext);
             Assert.False(info.CanSkipPrevious);

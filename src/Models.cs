@@ -17,6 +17,8 @@ namespace NowPlaying
         public bool CanSkipNext { get; set; }
         public bool CanSkipPrevious { get; set; }
         public double Progress { get; set; }
+        public double DurationMs { get; set; }
+        public string SpotifyId { get; set; }
         public string DeviceName { get; set; }
         public string CoverUrl { get; set; }
         public byte[] CoverBytes { get; set; }
@@ -62,12 +64,28 @@ namespace NowPlaying
                 Title = string.Empty,
                 Artist = string.Empty,
                 Album = string.Empty,
+                SpotifyId = string.Empty,
                 Progress = 0,
                 CanTogglePlayPause = false,
                 CanSkipNext = false,
                 CanSkipPrevious = false,
                 ReadAtUtc = DateTime.UtcNow
             };
+        }
+    }
+
+    internal sealed class PlaylistInfo
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string OwnerId { get; set; }
+        public string SnapshotId { get; set; }
+        public bool Collaborative { get; set; }
+        public bool Editable { get; set; }
+
+        public override string ToString()
+        {
+            return Name ?? string.Empty;
         }
     }
 }

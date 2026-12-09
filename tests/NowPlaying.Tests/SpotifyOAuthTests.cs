@@ -156,5 +156,20 @@ namespace NowPlaying.Tests
             Assert.Contains("user-read-playback-state", scopes);
             Assert.Contains("user-modify-playback-state", scopes);
         }
+
+        [Fact]
+        public void ScopesIncludeLibraryAndPlaylistEditing()
+        {
+            string url = SpotifyClient.BuildAuthorizeUrl("client", "challenge", "state");
+            string scope = SpotifyClient.ParseQuery(new Uri(url).Query)["scope"];
+
+            string[] scopes = scope.Split(' ').ToArray();
+            Assert.Contains("user-read-private", scopes);
+            Assert.Contains("user-library-read", scopes);
+            Assert.Contains("user-library-modify", scopes);
+            Assert.Contains("playlist-read-private", scopes);
+            Assert.Contains("playlist-modify-public", scopes);
+            Assert.Contains("playlist-modify-private", scopes);
+        }
     }
 }

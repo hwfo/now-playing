@@ -51,13 +51,52 @@ namespace NowPlaying.Tests
         [Theory]
         [InlineData("", false)]
         [InlineData("user-read-currently-playing", true)]
-        [InlineData("user-read-currently-playing user-modify-playback-state", false)]
-        public void NeedsReconnect_RequiresReadOnlyConnection(string scopes, bool expected)
+        [InlineData("user-read-currently-playing user-read-playback-state user-modify-playback-state", true)]
+        [InlineData("user-read-currently-playing user-read-playback-state user-modify-playback-state " +
+                    "user-read-private user-library-read user-library-modify " +
+                    "playlist-read-private playlist-modify-public playlist-modify-private", true)]
+        [InlineData("user-read-currently-playing user-read-playback-state user-modify-playback-state " +
+                    "user-read-private user-library-read user-library-modify " +
+                    "playlist-read-private playlist-read-collaborative " +
+                    "playlist-modify-public playlist-modify-private", false)]
+        public void NeedsReconnect_RequiresEveryScopeTheAppUses(string scopes, bool expected)
         {
             using (var client = new SpotifyClient(ConnectedConfig(scopes)))
             {
                 Assert.Equal(expected, client.NeedsReconnect);
             }
+        }
+
+        [Theory]
+        [InlineData("user-library-read", false)]
+        [InlineData("user-library-read user-library-modify", true)]
+        [InlineData("user-library-read user-library-modify user-read-private", true)]
+        public void CanManageLibrary_ChecksGrantedScopes(string scopes, bool expected)
+        {
+            using (var client = new SpotifyClient(ConnectedConfig(scopes)))
+            {
+                Assert.Equal(expected, client.CanManageLibrary);
+            }
+        }
+
+        [Theory]
+        [InlineData("playlist-read-private playlist-modify-public", false)]
+        [InlineData("playlist-read-private playlist-modify-public playlist-modify-private", true)]
+        public void CanManagePlaylists_ChecksGrantedScopes(string scopes, bool expected)
+        {
+            using (var client = new SpotifyClient(ConnectedConfig(scopes)))
+            {
+                Assert.Equal(expected, client.CanManagePlaylists);
+            }
+        }
+
+        [Fact]
+        public void GrantsScope_MatchesWholeScopeNames()
+        {
+            Assert.True(SpotifyClient.GrantsScope("user-read-private user-library-read", "user-library-read"));
+            Assert.False(SpotifyClient.GrantsScope("user-library", "user-library-read"));
+            Assert.False(SpotifyClient.GrantsScope("user-library-reader", "user-library-read"));
+            Assert.True(SpotifyClient.GrantsScope(string.Empty, "user-library-read"));
         }
 
         [Fact]
