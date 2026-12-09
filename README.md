@@ -15,7 +15,7 @@ The card shows the album cover, song title, artist, album, release year (when it
 
 - Lives in the Windows notification area (system tray); no browser tab or console window.
 - With the Spotify API as the source, everything comes from the Spotify Web API: metadata, covers, progress, and controls. This works with the **web player** and playback on your **phone**, not just the desktop app.
-- **Settings → Source & display** chooses between **Spotify API (when connected)** and **Local session**. Choosing Local stops API polling for metadata but keeps the connected account for when you switch back. The card still resolves the current track once through the Web API so Liked Songs and playlist membership can be shown; liking and adding still work on demand.
+- **Settings → Source & display** chooses between **Spotify API (when connected)** and **Local session**. Choosing Local stops API polling for metadata but keeps the connected account for when you switch back. The card resolves each local song once through the Web API and caches its Spotify id, so Liked Songs and playlist membership can be shown without searching for the same song again on later plays; liking and adding still work on demand.
 - While the API source is active, polls the Web API every 5 seconds while the card is visible and every 10 seconds while hidden, and honours Spotify’s rate-limit backoff.
 - Disk cache for album covers, title, artist, album, and release year, keyed by track. Repeated tracks do not re-download covers or re-resolve metadata, including after a restart.
 - Windows media-session events trigger immediate updates for the desktop app. Spotify’s Web API has no push/webhook events, so phone and web-player changes are detected by the API poll.
@@ -23,7 +23,7 @@ The card shows the album cover, song title, artist, album, release year (when it
 - Without a Spotify connection, or with **Local session** selected, it uses the local Windows media session (desktop app only).
 - Shows album art, song, artist, album, playback progress, and playback state.
 - Previous, play/pause, and next buttons, using the Web API or the local media session according to the selected source.
-- A heart button saves the current track to **Liked Songs** and fills in green when it is saved; clicking it again removes the track. A plus button opens a cached list of your playlists and adds the current track to the one you pick. When at least one of those playlists already contains the track, the plus becomes a green circle with a check, and every playlist that contains it carries the same green sign in the list.
+- A heart button saves the current track to **Liked Songs** and fills in green when it is saved; clicking it again removes the track. The saved state is read once when a song starts and again when the card or playlist menu is shown, not polled continuously. A plus button opens a cached list of your playlists and adds the current track to the one you pick. When at least one of those playlists already contains the track, the plus becomes a green circle with a check, and every playlist that contains it carries the same green sign in the list.
 - When the Web API is the source, the exact release date and highest-resolution album cover come from the Spotify API.
 - In local mode, release-year lookup uses Deezer's public API (on by default, no account).
 - Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; a pinned card is also shown again and kept on top when the app starts; **Open Spotify** launches Spotify; **Settings** opens the settings dialog, including the now-playing source.
@@ -171,12 +171,13 @@ The app keeps a disk cache in `%LOCALAPPDATA%\NowPlaying\cache` (or `%APPDATA%\N
 - Cover image bytes
 - Title, artist, and album
 - Release year
+- The resolved Spotify track id for local-session songs
 
-Entries are keyed by track. The cache persists across restarts, is capped at 300 tracks / 80 MB, and is trimmed oldest-first. It avoids re-downloading covers and re-resolving year metadata for tracks you have played before. It does **not** remove the need to poll the API to detect a track change; the Web API remains the live source.
+Entries are keyed by track. The cache persists across restarts, is capped at 300 tracks / 80 MB, and is trimmed oldest-first. It avoids re-downloading covers, re-resolving year metadata, and searching for the same local song's Spotify id on later plays. It does **not** remove the need to poll the API to detect a track change; the Web API remains the live source.
 
 The playlist list shown by the plus button is cached separately in `%APPDATA%\NowPlaying\playlists.json` for an hour, with a **Refresh list** item in the menu. Only playlists you own or can collaborate on are listed, because Spotify refuses additions to followed playlists.
 
-Which playlists contain a track is kept in `%APPDATA%\NowPlaying\playlist-membership.json`. Spotify has no endpoint that answers that question, so each editable playlist is read once per `snapshot_id` from `GET /playlists/{id}/items`. The first read happens when the playlist menu is opened; after that the green signs and the plus button are answered from the local cache, and a track change does not start a fresh playlist scan. The read is deliberately slow (one request every 1.5 seconds) so it cannot starve the now-playing poll, and a very large playlist collection is indexed in batches that continue on the next menu open.
+Which playlists contain a track is kept in `%APPDATA%\NowPlaying\playlist-membership.json`. Spotify has no endpoint that answers that question, so each editable playlist is read once per `snapshot_id` from `GET /playlists/{id}/items`. The first read happens when the playlist menu is opened; after that the green signs and the plus button are answered from the local cache, and a track change does not start a fresh playlist scan. A replay also reuses the cached Spotify id, so it does not search for the song again. The read is deliberately slow (one request every 1.5 seconds) so it cannot starve the now-playing poll, and a very large playlist collection is indexed in batches that continue on the next menu open.
 
 ## Privacy
 
