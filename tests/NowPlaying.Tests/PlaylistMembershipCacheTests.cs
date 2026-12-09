@@ -40,6 +40,7 @@ namespace NowPlaying.Tests
 
                 Assert.True(cache.HasCompleteData("one", "snapshot-1"));
                 Assert.False(cache.HasCompleteData("one", "snapshot-2"));
+                Assert.False(cache.HasCompleteData("one", string.Empty));
                 Assert.False(cache.HasCompleteData("two", "snapshot-1"));
             }
         }

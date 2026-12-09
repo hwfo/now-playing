@@ -39,7 +39,9 @@ namespace NowPlaying
 
         public bool HasCompleteData(string playlistId, string snapshotId)
         {
-            if (string.IsNullOrEmpty(playlistId)) return false;
+            // Without a snapshot id there is no way to know whether the cached tracks are still
+            // current, so a list from an older build must not suppress the first re-read.
+            if (string.IsNullOrEmpty(playlistId) || string.IsNullOrEmpty(snapshotId)) return false;
             lock (_sync)
             {
                 Entry entry;
