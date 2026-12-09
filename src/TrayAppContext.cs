@@ -52,7 +52,6 @@ namespace NowPlaying
         private const int MembershipPlaylistsPerRefresh = 40;
         private string _likeKey;
         private string _likeSpotifyId;
-        private DateTime _likeCheckedUtc = DateTime.MinValue;
         private string _resolvedTrackId;
         private string _resolvedTrackKey;
         private string _resolvedTrackSource;
@@ -640,12 +639,15 @@ namespace NowPlaying
             BeginPoll();
         }
 
-        // The periodic check keeps the heart fresh, but showing the card or opening the
-        // playlist menu is an explicit moment to re-read it immediately.
+        // Showing the card or opening the playlist menu is an explicit moment to re-read the
+        // heart even when the same track has been playing for a while.
         private void RefreshLikeStateNow(TrackInfo info)
         {
-            _likeCheckedUtc = DateTime.MinValue;
-            UpdateLikeState(info);
+            string trackId = info == null ? null : info.SpotifyId;
+            if (string.IsNullOrEmpty(trackId)) trackId = MembershipTrackId(info);
+            if (string.IsNullOrEmpty(trackId) || !_spotify.CanManageLibrary) return;
+            _likeSpotifyId = trackId;
+            var ignored = CheckLikeStateAsync(trackId);
         }
 
         private void UpdateLibraryState()
@@ -751,6 +753,8 @@ namespace NowPlaying
                 _resolvedTrackId = trackId;
                 _resolvedTrackKey = info.Key;
                 _resolvedTrackSource = info.Source;
+                info.SpotifyId = trackId;
+                _cache.Put(info);
                 Log.Information("Resolved local track {Title} to Spotify id {TrackId}",
                     info.Title, trackId);
                 UpdateMembershipState(_lastInfo);
@@ -758,7 +762,6 @@ namespace NowPlaying
                 if (_spotify.CanManageLibrary)
                 {
                     _likeSpotifyId = trackId;
-                    _likeCheckedUtc = DateTime.UtcNow;
                     bool? saved = await _spotify.IsTrackSavedAsync(trackId);
                     if (saved.HasValue && !_likeBusy && !_disposed && IsStillCurrent(info))
                     {
@@ -799,8 +802,8 @@ namespace NowPlaying
         }
 
         // The heart is only accurate when the Web API supplied a track id. In local-session mode
-        // the id is resolved first; either way the state is re-checked periodically so a like
-        // made elsewhere while the track keeps playing shows up without waiting for the next song.
+        // the id is resolved first. The state is read once per track, then refreshed when the
+        // card or playlist menu is shown, so an idle track is not polled for likes.
         private void UpdateLikeState(TrackInfo info)
         {
             string key = info != null && info.HasSession
@@ -810,7 +813,6 @@ namespace NowPlaying
             {
                 _likeKey = key;
                 _likeSpotifyId = null;
-                _likeCheckedUtc = DateTime.MinValue;
                 if (_form.LikeState != null) _form.SetLikeState(null);
             }
 
@@ -818,13 +820,8 @@ namespace NowPlaying
             if (string.IsNullOrEmpty(trackId)) trackId = MembershipTrackId(info);
             if (string.IsNullOrEmpty(trackId)) return;
             if (!_spotify.CanManageLibrary) return;
-            if (string.Equals(trackId, _likeSpotifyId, StringComparison.Ordinal) &&
-                (DateTime.UtcNow - _likeCheckedUtc).TotalSeconds < 30)
-            {
-                return;
-            }
+            if (string.Equals(trackId, _likeSpotifyId, StringComparison.Ordinal)) return;
             _likeSpotifyId = trackId;
-            _likeCheckedUtc = DateTime.UtcNow;
             var ignored = CheckLikeStateAsync(trackId);
         }
 
@@ -876,7 +873,6 @@ namespace NowPlaying
                     if (existing == true)
                     {
                         _likeSpotifyId = trackId;
-                        _likeCheckedUtc = DateTime.UtcNow;
                         _form.SetLikeState(true);
                         ShowBalloon("Now Playing", info.Title + " is already in Liked Songs.",
                             ToolTipIcon.Info);
@@ -889,7 +885,6 @@ namespace NowPlaying
                 if (outcome == SpotifyActionOutcome.Accepted)
                 {
                     _likeSpotifyId = trackId;
-                    _likeCheckedUtc = DateTime.UtcNow;
                     _form.SetLikeState(add);
                     Log.Information("{Action} {Title} \u2014 {Artist}", add ? "Liked" : "Unliked",
                         info.Title, info.Artist);

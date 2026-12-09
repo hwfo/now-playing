@@ -80,6 +80,77 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public void TryEnrich_RestoresTheResolvedSpotifyIdForLocalTracks()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                TrackInfo original = Track();
+                original.SpotifyId = "5oOZGQnZZToIHI55lw2E97";
+                cache.Put(original);
+
+                var restored = Track();
+
+                Assert.True(cache.TryEnrich(restored));
+                Assert.Equal("5oOZGQnZZToIHI55lw2E97", restored.SpotifyId);
+            }
+        }
+
+        [Fact]
+        public void TryEnrich_DoesNotPutALocalSpotifyIdOnAnApiFrame()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                TrackInfo original = Track();
+                original.SpotifyId = "local-id";
+                cache.Put(original);
+
+                var api = Track();
+                api.Source = "api";
+
+                Assert.True(cache.TryEnrich(api));
+                Assert.Equal(string.Empty, api.SpotifyId ?? string.Empty);
+            }
+        }
+
+        [Fact]
+        public void Cache_PersistsTheResolvedSpotifyId()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var first = new MediaCache(temp.Path);
+                TrackInfo original = Track();
+                original.SpotifyId = "track-id";
+                first.Put(original);
+
+                var second = new MediaCache(temp.Path);
+                var restored = Track();
+
+                Assert.True(second.TryEnrich(restored));
+                Assert.Equal("track-id", restored.SpotifyId);
+            }
+        }
+
+        [Fact]
+        public void Put_KeepsTheResolvedSpotifyIdWhenTheFrameHasNone()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                TrackInfo withId = Track();
+                withId.SpotifyId = "track-id";
+                cache.Put(withId);
+                cache.Put(Track());
+
+                var restored = Track();
+
+                Assert.True(cache.TryEnrich(restored));
+                Assert.Equal("track-id", restored.SpotifyId);
+            }
+        }
+
+        [Fact]
         public void TryEnrich_UnknownKeyReturnsFalse()
         {
             using (var temp = new TempDirectory())
