@@ -34,6 +34,7 @@ namespace NowPlaying
         private bool _pollPending;
         private bool _disposed;
         private bool _settingsOpen;
+        private bool _aboutOpen;
         private DateTime _apiRetryUtc = DateTime.MinValue;
         private DateTime _lastEventPollUtc = DateTime.MinValue;
         private bool _transportBusy;
@@ -79,8 +80,6 @@ namespace NowPlaying
             _membership.Prune(PlaylistIds(_playlists.Snapshot()));
             _form = new NowPlayingForm(_config);
             var formHandle = _form.Handle; // create the window handle so second-instance signals work while hidden
-            _form.SettingsRequested += delegate { OpenSettings(); };
-            _form.OpenSpotifyRequested += delegate { OpenSpotify(); };
             _form.PreviousRequested += delegate { RunTransport(TransportCommand.Previous); };
             _form.PlayPauseRequested += delegate { RunTransport(TransportCommand.PlayPause); };
             _form.NextRequested += delegate { RunTransport(TransportCommand.Next); };
@@ -171,6 +170,9 @@ namespace NowPlaying
             var openSpotify = new ToolStripMenuItem("Open Spotify");
             openSpotify.Click += delegate { OpenSpotify(); };
 
+            var aboutItem = new ToolStripMenuItem("About Now Playing\u2026");
+            aboutItem.Click += delegate { ShowAbout(); };
+
             var exitItem = new ToolStripMenuItem("Exit");
             exitItem.Click += delegate { ExitApp(); };
 
@@ -184,6 +186,7 @@ namespace NowPlaying
             _menu.Items.Add(_startupItem);
             _menu.Items.Add(openSpotify);
             _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(aboutItem);
             _menu.Items.Add(exitItem);
             _menu.Opening += delegate { RefreshMenuChecks(); };
 
@@ -284,7 +287,7 @@ namespace NowPlaying
         }
 
         // The first run introduces the card. Later runs restore it when asked to or when it is
-        // pinned: "Always on top" is meaningless if the card is left hidden after sign-in.
+        // pinned: leaving a pinned card hidden after sign-in would contradict the pin.
         internal static bool ShouldShowCardAtStartup(AppConfig config, bool showOnStart)
         {
             if (config == null) return false;
@@ -1174,6 +1177,29 @@ namespace NowPlaying
                 _trayIconKey = null;
                 UpdateTray(_lastInfo);
                 BeginPoll();
+            }
+        }
+
+        private void ShowAbout()
+        {
+            if (_aboutOpen || _disposed) return;
+            _aboutOpen = true;
+            try
+            {
+                using (var about = new AboutForm())
+                {
+                    about.ShowDialog();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "About dialog failed");
+                MessageBox.Show("Could not open the about dialog.\n\n" + ex.Message,
+                    "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                _aboutOpen = false;
             }
         }
 
