@@ -217,6 +217,56 @@ namespace NowPlaying.Tests
             }
         }
 
+        [Theory]
+        [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 }, ".jpg")]
+        [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, ".png")]
+        [InlineData(new byte[] { 0x47, 0x49, 0x46, 0x38, 0x39, 0x61 }, ".gif")]
+        [InlineData(new byte[] { 0x42, 0x4D, 0x36, 0x00 }, ".bmp")]
+        [InlineData(new byte[] { 0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50 }, ".webp")]
+        [InlineData(new byte[] { 0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45 }, ".img")]
+        [InlineData(new byte[] { 0x00, 0x01, 0x02, 0x03 }, ".img")]
+        [InlineData(new byte[] { 0xFF }, ".img")]
+        public void Put_NamesTheCoverAfterItsSignature(byte[] cover, string expectedExtension)
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                TrackInfo info = Track(coverUrl: "https://example/cover", cover: cover);
+
+                cache.Put(info);
+
+                string[] files = Directory.GetFiles(temp.Path)
+                    .Where(path => !string.Equals(Path.GetFileName(path), "index.json",
+                        StringComparison.Ordinal))
+                    .ToArray();
+                Assert.Single(files);
+                Assert.EndsWith(expectedExtension, files[0]);
+                Assert.Equal(cover, cache.GetCover(info.Key, "https://example/cover"));
+            }
+        }
+
+        [Fact]
+        public void Load_RenamesAnOlderImgCoverAfterItsSignature()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var first = new MediaCache(temp.Path);
+                first.Put(Track(coverUrl: "https://example/cover", cover: new byte[] { 1, 2, 3 }));
+                string img = Directory.GetFiles(temp.Path, "*.img").Single();
+
+                byte[] png = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+                File.WriteAllBytes(img, png);
+
+                var second = new MediaCache(temp.Path);
+                var restored = Track(coverUrl: "https://example/cover");
+
+                Assert.True(second.TryEnrich(restored));
+                Assert.Equal(png, restored.CoverBytes);
+                Assert.Single(Directory.GetFiles(temp.Path, "*.png"));
+                Assert.Empty(Directory.GetFiles(temp.Path, "*.img"));
+            }
+        }
+
         [Fact]
         public void Remove_DeletesEntryAndCoverFile()
         {

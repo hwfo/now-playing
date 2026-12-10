@@ -148,7 +148,7 @@ namespace NowPlaying
 
                 if (info.HasCover)
                 {
-                    string file = CoverFileName(info.Key, info.CoverUrl);
+                    string file = CoverFileName(info.Key, info.CoverUrl, info.CoverBytes);
                     if (WriteCover(file, info.CoverBytes))
                     {
                         if (previous != null && !string.IsNullOrEmpty(previous.CoverFile) &&
@@ -187,20 +187,83 @@ namespace NowPlaying
                 string json = File.ReadAllText(_indexPath, Encoding.UTF8);
                 var entries = JsonSerializer.Deserialize<List<Entry>>(json);
                 if (entries == null) return;
+                bool renamed = false;
                 foreach (Entry entry in entries)
                 {
                     if (entry == null || string.IsNullOrEmpty(entry.Key)) continue;
-                    if (!string.IsNullOrEmpty(entry.CoverFile) &&
-                        !File.Exists(Path.Combine(_directory, entry.CoverFile)))
+                    if (!string.IsNullOrEmpty(entry.CoverFile))
                     {
-                        entry.CoverFile = null;
+                        if (!File.Exists(Path.Combine(_directory, entry.CoverFile)))
+                        {
+                            entry.CoverFile = null;
+                        }
+                        else
+                        {
+                            string migrated = MigrateCoverFile(entry.CoverFile);
+                            if (!string.Equals(migrated, entry.CoverFile,
+                                    StringComparison.OrdinalIgnoreCase))
+                            {
+                                entry.CoverFile = migrated;
+                                renamed = true;
+                            }
+                        }
                     }
                     _entries[entry.Key] = entry;
                 }
+                if (renamed) Save();
             }
             catch (Exception ex)
             {
                 Log.Warning(ex, "Could not load the media cache");
+            }
+        }
+
+        // Covers written by older builds all ended in ".img". The bytes were never changed, so
+        // the name can follow the signature they already carry. A failed rename keeps the old
+        // name and loses nothing.
+        private string MigrateCoverFile(string coverFile)
+        {
+            if (!string.Equals(Path.GetExtension(coverFile), ".img", StringComparison.OrdinalIgnoreCase))
+            {
+                return coverFile;
+            }
+
+            string extension = CoverExtension(ReadHeader(coverFile));
+            if (string.Equals(extension, ".img", StringComparison.Ordinal)) return coverFile;
+
+            string migrated = Path.ChangeExtension(coverFile, extension);
+            try
+            {
+                string source = Path.Combine(_directory, coverFile);
+                string target = Path.Combine(_directory, migrated);
+                File.Move(source, target, true);
+                return migrated;
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not rename a cached cover file");
+                return coverFile;
+            }
+        }
+
+        private byte[] ReadHeader(string file)
+        {
+            try
+            {
+                using (var stream = File.OpenRead(Path.Combine(_directory, file)))
+                {
+                    var header = new byte[12];
+                    int read = stream.Read(header, 0, header.Length);
+                    if (read <= 0) return null;
+                    if (read == header.Length) return header;
+                    var trimmed = new byte[read];
+                    Array.Copy(header, trimmed, read);
+                    return trimmed;
+                }
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -291,7 +354,7 @@ namespace NowPlaying
             }
         }
 
-        private string CoverFileName(string key, string coverUrl)
+        private string CoverFileName(string key, string coverUrl, byte[] bytes)
         {
             using (var sha = SHA256.Create())
             {
@@ -299,8 +362,47 @@ namespace NowPlaying
                     (key ?? string.Empty) + "\u001f" + (coverUrl ?? string.Empty)));
                 var builder = new StringBuilder(hash.Length * 2);
                 foreach (byte b in hash) builder.Append(b.ToString("x2"));
-                return builder.ToString() + ".img";
+                return builder.ToString() + CoverExtension(bytes);
             }
+        }
+
+        // The cached file holds the original bytes from Spotify's CDN or the Windows media
+        // session, so its name follows the signature it actually carries. ".img" stays the
+        // fallback for bytes this does not recognize; every reader goes through index.json.
+        private static string CoverExtension(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length < 2) return ".img";
+
+            if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            {
+                return ".jpg";
+            }
+            if (bytes.Length >= 8 &&
+                bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+                bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+            {
+                return ".png";
+            }
+            if (bytes.Length >= 4 &&
+                bytes[0] == (byte)'G' && bytes[1] == (byte)'I' &&
+                bytes[2] == (byte)'F' && bytes[3] == (byte)'8')
+            {
+                return ".gif";
+            }
+            if (bytes.Length >= 2 && bytes[0] == (byte)'B' && bytes[1] == (byte)'M')
+            {
+                return ".bmp";
+            }
+            if (bytes.Length >= 12 &&
+                bytes[0] == (byte)'R' && bytes[1] == (byte)'I' &&
+                bytes[2] == (byte)'F' && bytes[3] == (byte)'F' &&
+                bytes[8] == (byte)'W' && bytes[9] == (byte)'E' &&
+                bytes[10] == (byte)'B' && bytes[11] == (byte)'P')
+            {
+                return ".webp";
+            }
+
+            return ".img";
         }
 
         private long CoverSize(string file)
