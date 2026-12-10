@@ -26,11 +26,11 @@ The card shows the album cover, song title, artist, album, release year (when it
 - A heart button saves the current track to **Liked Songs** and fills in green when it is saved; clicking it again removes the track. The saved state is read once when a song starts and again when the card or playlist menu is shown, not polled continuously. A plus button opens a cached list of your playlists and adds the current track to the one you pick. When at least one of those playlists already contains the track, the plus becomes a green circle with a check, and every playlist that contains it carries the same green sign in the list.
 - When the Web API is the source, the exact release date and highest-resolution album cover come from the Spotify API.
 - In local mode, release-year lookup uses Deezer's public API (on by default, no account).
-- Top-right card menu: **Always on top** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; a pinned card is also shown again and kept on top when the app starts; **Open Spotify** launches Spotify; **Settings** opens the settings dialog, including the now-playing source.
+- The tray menu holds every command: **Pin window** keeps the window above other windows, prevents click-away hiding, and restores it if Windows tries to minimize it; a pinned card is also shown again and kept on top when the app starts; **Open Spotify** launches Spotify; **Settings** opens the settings dialog, including the now-playing source; **About Now Playing…** shows the version, project links, and privacy policy.
 - Adjustable window opacity from **0% (invisible) to 100% (fully opaque)** with a live-preview slider in Settings.
 - Album art as the tray icon, with a pause overlay.
 - Drag the card where you want it, or let it hide when it loses focus.
-- Optional start with Windows. A card that is pinned with **Always on top** is restored on screen at sign-in; an unpinned card starts quietly in the tray.
+- Optional start with Windows. A card that is pinned with **Pin window** is restored on screen at sign-in; an unpinned card starts quietly in the tray.
 - Single instance: launching it again just brings the card back.
 
 ## Requirements
@@ -49,7 +49,7 @@ dist\NowPlaying.exe
 
 Or download the latest installer from [Releases](https://github.com/hwfo/now-playing/releases).
 
-Click the tray icon once to show the card, click it again to hide it. Right-click for the tray menu. The card has previous, play/pause, and next buttons; they are disabled when Spotify reports that the action is not available. The right edge of the card holds the menu button, the heart (Liked Songs) and the plus (add to a playlist). The top-right menu contains **Always on top** and **Settings**.
+Click the tray icon once to show the card, click it again to hide it. Right-click for the tray menu. The card has previous, play/pause, and next buttons; they are disabled when Spotify reports that the action is not available. The right edge of the card holds the heart (Liked Songs) and the plus (add to a playlist). Every command, including **Pin window**, **Open Spotify**, **Settings** and **About Now Playing**, is in the tray menu.
 
 To build it yourself:
 
@@ -125,6 +125,7 @@ Builds are currently unsigned. Windows SmartScreen may show an “Unknown publis
 - **Settings…** — Spotify connection, now-playing source, year lookup, tray icon, and startup.
 - **Start with Windows** — per-user startup entry.
 - **Open Spotify** — opens the Spotify app.
+- **About Now Playing…** — version, project links (repository, releases, privacy policy, license).
 - **Exit**.
 
 Drag the card by its cover or text to move it. Press `Esc`, or click the tray icon, to hide it.
@@ -206,6 +207,7 @@ src/
   Program.cs             startup, single instance, preview diagnostics
   TrayAppContext.cs      tray icon, menu, polling
   NowPlayingForm.cs      compact now-playing card
+  AboutForm.cs           about box with version and project links
   SettingsForm.cs        settings dialog
   MediaSessionReader.cs  Windows media session + album art
   SpotifyClient.cs       PKCE OAuth + Spotify Web API playback metadata/controls
@@ -259,7 +261,7 @@ Port `8765` must be free and the redirect URI in the Spotify app must exactly ma
 Open **Settings** and toggle **Start with Windows**. The startup entry is per-user under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NowPlaying`.
 
 **The card is missing after sign-in**
-By design the app starts quietly in the tray after sign-in unless the card is pinned. Tick **Always on top** in the card menu; a pinned card is restored on screen at the next sign-in and is kept above other windows. If the card was shown at sign-in and then covered or hidden, the log (`%APPDATA%\NowPlaying`) records when it was shown, hidden, and when a lost topmost style was restored.
+By design the app starts quietly in the tray after sign-in unless the card is pinned. Tick **Pin window** in the tray menu; a pinned card is restored on screen at the next sign-in and is kept above other windows. If the card was shown at sign-in and then covered or hidden, the log (`%APPDATA%\NowPlaying`) records when it was shown, hidden, and when a lost topmost style was restored.
 
 **Logs**
 Each day gets its own file, `%APPDATA%\NowPlaying\nowplaying-YYYYMMDD.log`, and the last seven days are kept. Lines carry a timestamp, a level (`INF`, `WRN`, `ERR`, `FTL`) and a message; exceptions and stack traces follow the line that reported them. Configuration is in `%APPDATA%\NowPlaying\config.json`.

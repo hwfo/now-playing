@@ -63,6 +63,16 @@ namespace NowPlaying
                 return;
             }
 
+            int aboutPreviewIndex = Array.IndexOf(args, "--about-preview");
+            if (aboutPreviewIndex >= 0)
+            {
+                string aboutPath = aboutPreviewIndex + 1 < args.Length
+                    ? args[aboutPreviewIndex + 1]
+                    : System.IO.Path.Combine(AppContext.BaseDirectory, "about.png");
+                RenderAboutPreview(aboutPath);
+                return;
+            }
+
             bool createdNew;
             using (var mutex = new Mutex(true, MutexName, out createdNew))
             {
@@ -263,6 +273,26 @@ namespace NowPlaying
             var config = AppConfig.Load();
             using (var spotify = new SpotifyClient(config))
             using (var form = new SettingsForm(config, spotify, delegate { }, delegate { }))
+            {
+                form.CreateControl();
+                form.Show();
+                Application.DoEvents();
+                using (var bitmap = new System.Drawing.Bitmap(form.Width, form.Height))
+                {
+                    form.DrawToBitmap(bitmap, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
+                    bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                form.Hide();
+            }
+        }
+
+        private static void RenderAboutPreview(string path)
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            using (var form = new AboutForm())
             {
                 form.CreateControl();
                 form.Show();

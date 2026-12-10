@@ -50,8 +50,9 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Opacity is **0 = invisible, 100 = fully opaque**. The default is 90.
 - Use `DarkCheckBox` for settings checkboxes. `FlatStyle.Flat` checkboxes render invisible checkmarks on the dark theme.
 - The now-playing card intentionally has no close button. Hide it with `Esc` or the tray icon; exit from the tray menu.
-- Keep **Always on top**, **Open Spotify**, and **Settings** in the single top-right card menu instead of adding separate icon buttons.
-- The card's right edge holds the menu, the Liked Songs heart and the playlist plus. Keep them in the free strip at `x = 376`; the text column ends at `x = 370` and must not be narrowed.
+- The card has no menu button: **Pin window**, **Open Spotify**, **Settings** and **About Now Playing** live in the tray menu, so do not add a per-card menu again.
+- The card's right edge holds the Liked Songs heart and the playlist plus, vertically centred in the free strip at `x = 376` (`y = 55` and `y = 85`); the text column ends at `x = 370` and must not be narrowed.
+- The About box reads the version from `Application.ProductVersion` (build metadata stripped) and its project links from `AboutForm.LinkUrls`; keep both in the About form rather than hardcoding them in the tray menu.
 - The playlist list comes from `PlaylistCache` and opens from the plus button; do not add a playlist picker to Settings. Only playlists the user owns or can collaborate on are listed.
 - The plus button becomes a green circle-check when at least one listed playlist contains the current track, and every such playlist carries the same green check in the menu. Membership comes from `PlaylistMembershipCache`; leave the plus as `+` while it is unknown, and record a successful add immediately.
 - Spotify has no "which playlists contain this track" endpoint. Build membership from `GET /playlists/{id}/items`, one playlist per `snapshot_id`, and only when the playlist menu is opened. Never scan every playlist on each poll; development-mode apps are rate limited aggressively.

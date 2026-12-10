@@ -20,12 +20,9 @@ namespace NowPlaying
         private readonly TransportButton _previousButton;
         private readonly TransportButton _playPauseButton;
         private readonly TransportButton _nextButton;
-        private readonly IconButton _menuButton;
         private readonly IconButton _likeButton;
         private readonly IconButton _playlistButton;
-        private readonly ContextMenuStrip _cardMenu;
         private readonly ContextMenuStrip _playlistMenu;
-        private readonly ToolStripMenuItem _pinMenuItem;
         private readonly ToolTip _toolTip;
         private readonly Timer _progressTimer;
         private TrackInfo _info;
@@ -153,20 +150,12 @@ namespace NowPlaying
             };
             _nextButton.Click += delegate { Raise(NextRequested); };
 
-            _menuButton = new IconButton
-            {
-                Location = new Point(376, 8),
-                Size = new Size(24, 24),
-                Text = "\u22EE",
-                Font = new Font("Segoe UI Symbol", 12f, FontStyle.Regular, GraphicsUnit.Point)
-            };
-            _menuButton.Click += delegate { ShowCardMenu(); };
-
-            // The two library actions sit in the free strip along the right edge, under the menu
-            // button. The heart fills when the track is saved; the plus opens the playlist list.
+            // The two library actions sit in the free strip along the right edge, vertically
+            // centred on the card. Every command (pin, Open Spotify, Settings, About) lives in
+            // the tray menu, so the card has no menu button.
             _likeButton = new IconButton
             {
-                Location = new Point(376, 38),
+                Location = new Point(376, 55),
                 Size = new Size(24, 24),
                 Text = "\u2661",
                 Font = new Font("Segoe UI Symbol", 17f, FontStyle.Regular, GraphicsUnit.Point),
@@ -179,7 +168,7 @@ namespace NowPlaying
 
             _playlistButton = new IconButton
             {
-                Location = new Point(376, 68),
+                Location = new Point(376, 85),
                 Size = new Size(24, 24),
                 Text = "+",
                 Font = new Font("Segoe UI Symbol", 17f, FontStyle.Regular, GraphicsUnit.Point),
@@ -189,29 +178,6 @@ namespace NowPlaying
                 AccessibleName = "Add to a playlist"
             };
             _playlistButton.Click += delegate { Raise(PlaylistsRequested); };
-
-            _cardMenu = new ContextMenuStrip
-            {
-                Renderer = new DarkMenuRenderer(),
-                BackColor = Color.FromArgb(28, 28, 28),
-                ForeColor = Theme.Text,
-                Font = Theme.BodyFont,
-                ShowImageMargin = false,
-                ShowCheckMargin = true
-            };
-            _pinMenuItem = new ToolStripMenuItem("Always on top");
-            _pinMenuItem.CheckOnClick = true;
-            _pinMenuItem.Checked = _pinned;
-            _pinMenuItem.Click += delegate { Pinned = _pinMenuItem.Checked; };
-            var openSpotifyItem = new ToolStripMenuItem("Open Spotify");
-            openSpotifyItem.Click += delegate { Raise(OpenSpotifyRequested); };
-            var settingsItem = new ToolStripMenuItem("Settings\u2026");
-            settingsItem.Click += delegate { Raise(SettingsRequested); };
-            _cardMenu.Items.Add(_pinMenuItem);
-            _cardMenu.Items.Add(openSpotifyItem);
-            _cardMenu.Items.Add(settingsItem);
-            _cardMenu.Opening += delegate { _pinMenuItem.Checked = _pinned; };
-            _cardMenu.Closed += delegate { MenuClosed(); };
 
             _playlistMenu = new ContextMenuStrip
             {
@@ -233,7 +199,6 @@ namespace NowPlaying
             Controls.Add(_previousButton);
             Controls.Add(_playPauseButton);
             Controls.Add(_nextButton);
-            Controls.Add(_menuButton);
             Controls.Add(_likeButton);
             Controls.Add(_playlistButton);
 
@@ -241,7 +206,6 @@ namespace NowPlaying
             _toolTip.SetToolTip(_previousButton, "Previous track");
             _toolTip.SetToolTip(_playPauseButton, "Play / pause");
             _toolTip.SetToolTip(_nextButton, "Next track");
-            _toolTip.SetToolTip(_menuButton, "More options");
             _toolTip.SetToolTip(_cover, "Album cover");
             _toolTip.SetToolTip(_likeButton, "Add to Liked Songs");
             _toolTip.SetToolTip(_playlistButton, "Add to a playlist");
@@ -259,8 +223,6 @@ namespace NowPlaying
             SetOpacity(_config.Opacity);
         }
 
-        public event EventHandler SettingsRequested;
-        public event EventHandler OpenSpotifyRequested;
         public event EventHandler PreviousRequested;
         public event EventHandler PlayPauseRequested;
         public event EventHandler NextRequested;
@@ -269,13 +231,6 @@ namespace NowPlaying
         public event EventHandler PlaylistsRefreshRequested;
         public event EventHandler<PlaylistInfo> PlaylistChosen;
         public event EventHandler VisibilityChanged;
-
-        [System.ComponentModel.Browsable(false)]
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        internal ContextMenuStrip CardMenu
-        {
-            get { return _cardMenu; }
-        }
 
         [System.ComponentModel.Browsable(false)]
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -288,10 +243,6 @@ namespace NowPlaying
                 _pinned = value;
                 TopMost = value;
                 if (value) EnsureTopMost();
-                if (_pinMenuItem != null)
-                {
-                    _pinMenuItem.Checked = value;
-                }
                 if (!changed) return;
                 _config.PinWindow = value;
                 _config.Save();
@@ -360,15 +311,7 @@ namespace NowPlaying
             NativeMethods.ApplyTopMost(Handle);
         }
 
-        private void ShowCardMenu()
-        {
-            _menuOpen = true;
-            _pinMenuItem.Checked = _pinned;
-            _cardMenu.Show(_menuButton, new Point(0, _menuButton.Height), ToolStripDropDownDirection.BelowLeft);
-        }
-
-        // Both menus keep the card open while they are up and hide it when they go away, the
-        // same way the card menu always has.
+        // The playlist menu keeps the card open while it is up and hides it when it goes away.
         private void MenuClosed()
         {
             _menuOpen = false;
@@ -806,7 +749,6 @@ namespace NowPlaying
             if (disposing)
             {
                 _progressTimer.Dispose();
-                _cardMenu.Dispose();
                 _playlistMenu.Dispose();
                 _toolTip.Dispose();
                 _cover.Dispose();

@@ -153,16 +153,16 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Card_HasMenuLikeAndPlaylistButtons()
+        public void Card_HasOnlyTheLibraryButtonsInTheRightStrip()
         {
             using (var form = new NowPlayingForm(Config()))
             {
                 IconButton[] buttons = form.Controls.OfType<IconButton>().ToArray();
 
-                Assert.Equal(3, buttons.Length);
-                Assert.Single(buttons, button => button.Text == "\u22EE");
-                Assert.Single(buttons, button => button.Text == "+");
-                Assert.Single(buttons, button => button.Text == "\u2661");
+                Assert.Equal(2, buttons.Length);
+                Assert.All(buttons, button => Assert.Equal(376, button.Location.X));
+                Assert.Single(buttons, button => button.Text == "\u2661" && button.Location.Y == 55);
+                Assert.Single(buttons, button => button.Text == "+" && button.Location.Y == 85);
             }
         }
 
@@ -172,7 +172,7 @@ namespace NowPlaying.Tests
             using (var form = new NowPlayingForm(Config()))
             {
                 IconButton heart = form.Controls.OfType<IconButton>()
-                    .Single(button => button.Location.Y == 38);
+                    .Single(button => button.Location.Y == 55);
 
                 form.SetLikeState(true);
                 Assert.Equal("\u2665", heart.Text);
@@ -190,7 +190,7 @@ namespace NowPlaying.Tests
             using (var form = new NowPlayingForm(Config()))
             {
                 IconButton plus = form.Controls.OfType<IconButton>()
-                    .Single(button => button.Location.Y == 68);
+                    .Single(button => button.Location.Y == 85);
 
                 form.SetPlaylistMembership(new[] { "one" });
                 Assert.True(plus.CircleCheck);
@@ -229,23 +229,6 @@ namespace NowPlaying.Tests
                 Assert.False(items.Single(item => (string)item.Tag == "one").Checked);
                 Assert.True(items.Single(item => (string)item.Tag == "two").Checked);
                 Assert.False(items.Single(item => (string)item.Tag == "three").Checked);
-            }
-        }
-
-        [Fact]
-        public void CardMenu_OpenSpotifyRaisesTheRequest()
-        {
-            using (var form = new NowPlayingForm(Config()))
-            {
-                ToolStripMenuItem item = form.CardMenu.Items
-                    .OfType<ToolStripMenuItem>()
-                    .Single(menuItem => menuItem.Text == "Open Spotify");
-                bool requested = false;
-                form.OpenSpotifyRequested += delegate { requested = true; };
-
-                item.PerformClick();
-
-                Assert.True(requested);
             }
         }
 
