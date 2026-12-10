@@ -9,10 +9,13 @@ using Serilog;
 
 namespace NowPlaying
 {
+    // Now-playing metadata is cached per track. Covers are content-addressed: one file per
+    // unique image, shared by every track that uses it, and deleted only when the last entry
+    // that references it is gone.
     internal sealed class MediaCache
     {
         private const int MaxEntries = 300;
-        private const long MaxBytes = 80L * 1024 * 1024;
+        private const long MaxBytes = 200L * 1024 * 1024;
 
         private readonly string _directory;
         private readonly string _indexPath;
@@ -121,6 +124,9 @@ namespace NowPlaying
                     : info.SpotifyId ?? string.Empty;
 
                 if (previous != null &&
+                    (previous.ContentAddressed ||
+                     string.IsNullOrEmpty(previous.CoverFile) ||
+                     !info.HasCover) &&
                     string.Equals(previous.Title, info.Title ?? string.Empty, StringComparison.Ordinal) &&
                     string.Equals(previous.Artist, info.Artist ?? string.Empty, StringComparison.Ordinal) &&
                     string.Equals(previous.Album, info.Album ?? string.Empty, StringComparison.Ordinal) &&
@@ -143,24 +149,30 @@ namespace NowPlaying
                     CoverUrl = info.CoverUrl ?? string.Empty,
                     SpotifyId = spotifyId,
                     CoverFile = previous == null ? null : previous.CoverFile,
+                    ContentAddressed = previous != null && previous.ContentAddressed,
                     LastSeenUtc = DateTime.UtcNow
                 };
 
                 if (info.HasCover)
                 {
-                    string file = CoverFileName(info.Key, info.CoverUrl, info.CoverBytes);
+                    string file = CoverFileName(info.CoverBytes);
                     if (WriteCover(file, info.CoverBytes))
                     {
-                        if (previous != null && !string.IsNullOrEmpty(previous.CoverFile) &&
-                            !string.Equals(previous.CoverFile, file, StringComparison.OrdinalIgnoreCase))
-                        {
-                            TryDelete(previous.CoverFile);
-                        }
                         entry.CoverFile = file;
+                        entry.ContentAddressed = true;
                     }
                 }
 
                 _entries[info.Key] = entry;
+
+                // The file is shared by every track with the same cover, so it may only be
+                // deleted once no remaining entry points at it.
+                if (previous != null && !string.IsNullOrEmpty(previous.CoverFile) &&
+                    !string.Equals(previous.CoverFile, entry.CoverFile, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDeleteCover(previous.CoverFile);
+                }
+
                 Trim();
                 Save();
             }
@@ -174,7 +186,7 @@ namespace NowPlaying
                 Entry entry;
                 if (!_entries.TryGetValue(key, out entry)) return;
                 _entries.Remove(key);
-                TryDelete(entry.CoverFile);
+                TryDeleteCover(entry.CoverFile);
                 Save();
             }
         }
@@ -187,7 +199,7 @@ namespace NowPlaying
                 string json = File.ReadAllText(_indexPath, Encoding.UTF8);
                 var entries = JsonSerializer.Deserialize<List<Entry>>(json);
                 if (entries == null) return;
-                bool renamed = false;
+                bool changed = false;
                 foreach (Entry entry in entries)
                 {
                     if (entry == null || string.IsNullOrEmpty(entry.Key)) continue;
@@ -196,21 +208,23 @@ namespace NowPlaying
                         if (!File.Exists(Path.Combine(_directory, entry.CoverFile)))
                         {
                             entry.CoverFile = null;
+                            entry.ContentAddressed = false;
+                            changed = true;
                         }
-                        else
+                        else if (!entry.ContentAddressed)
                         {
-                            string migrated = MigrateCoverFile(entry.CoverFile);
-                            if (!string.Equals(migrated, entry.CoverFile,
-                                    StringComparison.OrdinalIgnoreCase))
+                            string migrated = MigrateCoverToContentAddress(entry.CoverFile);
+                            if (migrated != null)
                             {
                                 entry.CoverFile = migrated;
-                                renamed = true;
+                                entry.ContentAddressed = true;
+                                changed = true;
                             }
                         }
                     }
                     _entries[entry.Key] = entry;
                 }
-                if (renamed) Save();
+                if (changed) Save();
             }
             catch (Exception ex)
             {
@@ -218,51 +232,26 @@ namespace NowPlaying
             }
         }
 
-        // Covers written by older builds all ended in ".img". The bytes were never changed, so
-        // the name can follow the signature they already carry. A failed rename keeps the old
-        // name and loses nothing.
-        private string MigrateCoverFile(string coverFile)
+        // Covers written by older builds were named after the track and the cover URL, so the
+        // same album art could exist several times. Reading the file once lets it move to its
+        // content-addressed name; when that name already exists the old file is simply dropped.
+        // A failed migration keeps the old name and is retried on the next start.
+        private string MigrateCoverToContentAddress(string coverFile)
         {
-            if (!string.Equals(Path.GetExtension(coverFile), ".img", StringComparison.OrdinalIgnoreCase))
-            {
-                return coverFile;
-            }
-
-            string extension = CoverExtension(ReadHeader(coverFile));
-            if (string.Equals(extension, ".img", StringComparison.Ordinal)) return coverFile;
-
-            string migrated = Path.ChangeExtension(coverFile, extension);
             try
             {
                 string source = Path.Combine(_directory, coverFile);
-                string target = Path.Combine(_directory, migrated);
-                File.Move(source, target, true);
-                return migrated;
+                byte[] bytes = File.ReadAllBytes(source);
+                string target = CoverFileName(bytes);
+                if (string.Equals(target, coverFile, StringComparison.OrdinalIgnoreCase)) return coverFile;
+
+                string targetPath = Path.Combine(_directory, target);
+                File.Move(source, targetPath, true);
+                return target;
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not rename a cached cover file");
-                return coverFile;
-            }
-        }
-
-        private byte[] ReadHeader(string file)
-        {
-            try
-            {
-                using (var stream = File.OpenRead(Path.Combine(_directory, file)))
-                {
-                    var header = new byte[12];
-                    int read = stream.Read(header, 0, header.Length);
-                    if (read <= 0) return null;
-                    if (read == header.Length) return header;
-                    var trimmed = new byte[read];
-                    Array.Copy(header, trimmed, read);
-                    return trimmed;
-                }
-            }
-            catch
-            {
+                Log.Warning(ex, "Could not deduplicate a cached cover file");
                 return null;
             }
         }
@@ -292,25 +281,31 @@ namespace NowPlaying
                 var ordered = _entries.Values.OrderByDescending(e => e.LastSeenUtc).ToList();
                 long total = 0;
                 var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var countedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var remove = new List<Entry>();
 
                 foreach (Entry entry in ordered)
                 {
-                    long size = CoverSize(entry.CoverFile);
+                    // A shared cover counts once, no matter how many tracks reference it. A
+                    // file is only counted when an entry that keeps it is kept.
+                    long size = 0;
+                    bool shared = !string.IsNullOrEmpty(entry.CoverFile) &&
+                                  countedFiles.Contains(entry.CoverFile);
+                    if (!shared) size = CoverSize(entry.CoverFile);
+
                     if (keep.Count >= MaxEntries || total + size > MaxBytes)
                     {
                         remove.Add(entry);
                         continue;
                     }
+
                     keep.Add(entry.Key);
                     total += size;
+                    if (!string.IsNullOrEmpty(entry.CoverFile)) countedFiles.Add(entry.CoverFile);
                 }
 
-                foreach (Entry entry in remove)
-                {
-                    _entries.Remove(entry.Key);
-                    TryDelete(entry.CoverFile);
-                }
+                foreach (Entry entry in remove) _entries.Remove(entry.Key);
+                foreach (Entry entry in remove) TryDeleteCover(entry.CoverFile);
             }
             catch (Exception ex)
             {
@@ -354,12 +349,13 @@ namespace NowPlaying
             }
         }
 
-        private string CoverFileName(string key, string coverUrl, byte[] bytes)
+        // Naming the file after the image bytes means every track that uses the same cover
+        // points at the same file, and the format suffix can come from the same bytes.
+        private static string CoverFileName(byte[] bytes)
         {
             using (var sha = SHA256.Create())
             {
-                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(
-                    (key ?? string.Empty) + "\u001f" + (coverUrl ?? string.Empty)));
+                byte[] hash = sha.ComputeHash(bytes);
                 var builder = new StringBuilder(hash.Length * 2);
                 foreach (byte b in hash) builder.Append(b.ToString("x2"));
                 return builder.ToString() + CoverExtension(bytes);
@@ -419,6 +415,23 @@ namespace NowPlaying
             }
         }
 
+        private bool IsCoverFileReferenced(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return false;
+            foreach (Entry entry in _entries.Values)
+            {
+                if (string.Equals(entry.CoverFile, file, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private void TryDeleteCover(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return;
+            if (IsCoverFileReferenced(file)) return;
+            TryDelete(file);
+        }
+
         private void TryDelete(string file)
         {
             if (string.IsNullOrEmpty(file)) return;
@@ -446,6 +459,7 @@ namespace NowPlaying
             public string CoverUrl { get; set; }
             public string SpotifyId { get; set; }
             public string CoverFile { get; set; }
+            public bool ContentAddressed { get; set; }
             public DateTime LastSeenUtc { get; set; }
         }
     }
