@@ -842,15 +842,11 @@ namespace NowPlaying
             TrackInfo info = _lastInfo;
             if (info == null || !info.HasSession) return;
 
-            if (!_spotify.IsConnected)
+            if (!_spotify.IsConnected || !_spotify.CanManageLibrary)
             {
-                ShowBalloon("Spotify", "Connect Spotify in Settings to like songs.", ToolTipIcon.Info);
-                return;
-            }
-            if (!_spotify.CanManageLibrary)
-            {
-                ShowBalloon("Spotify", "Reconnect Spotify in Settings to allow liking songs.",
-                    ToolTipIcon.Info);
+                // The heart is disabled in this state. Routine library actions never raise a
+                // notification; Windows notifications are kept for urgent problems only.
+                Log.Information("Ignoring a like request without a connected account with library permissions");
                 return;
             }
 
@@ -877,8 +873,7 @@ namespace NowPlaying
                     {
                         _likeSpotifyId = trackId;
                         _form.SetLikeState(true);
-                        ShowBalloon("Now Playing", info.Title + " is already in Liked Songs.",
-                            ToolTipIcon.Info);
+                        Log.Information("{Title} is already in Liked Songs", info.Title);
                         return;
                     }
                 }
@@ -912,16 +907,11 @@ namespace NowPlaying
         private async void ShowPlaylists(bool forceRefresh)
         {
             if (_playlistsLoading || _disposed) return;
-            if (!_spotify.IsConnected)
+            if (!_spotify.IsConnected || !_spotify.CanManagePlaylists)
             {
-                ShowBalloon("Spotify", "Connect Spotify in Settings to add songs to a playlist.",
-                    ToolTipIcon.Info);
-                return;
-            }
-            if (!_spotify.CanManagePlaylists)
-            {
-                ShowBalloon("Spotify", "Reconnect Spotify in Settings to use playlists.",
-                    ToolTipIcon.Info);
+                // The plus is disabled in this state. Opening the playlist menu is a routine
+                // action and must not raise a Windows notification.
+                Log.Information("Ignoring a playlist request without a connected account with playlist permissions");
                 return;
             }
 
@@ -1082,8 +1072,6 @@ namespace NowPlaying
                             _membership.PlaylistsContaining(_playlists.Snapshot(), trackId));
                     }
                     Log.Information("Added {Title} to the playlist {Playlist}", info.Title, playlist.Name);
-                    ShowBalloon("Added to playlist", info.Title + " \u2192 " + playlist.Name,
-                        ToolTipIcon.Info);
                 }
                 else
                 {
