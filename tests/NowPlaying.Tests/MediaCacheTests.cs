@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using Xunit;
 
 namespace NowPlaying.Tests
@@ -21,6 +22,25 @@ namespace NowPlaying.Tests
                 CoverUrl = coverUrl,
                 CoverBytes = cover
             };
+        }
+
+        // Writes the index in the shape older builds used: per-track cover files and no
+        // ContentAddressed marker.
+        private static void WriteLegacyIndex(string directory,
+            params (string Title, string CoverFile)[] covers)
+        {
+            var entries = covers.Select(cover => new
+            {
+                Key = cover.Title + "\u001fArtist\u001fAlbum",
+                Title = cover.Title,
+                Artist = "Artist",
+                Album = "Album",
+                CoverUrl = string.Empty,
+                SpotifyId = string.Empty,
+                CoverFile = cover.CoverFile,
+                LastSeenUtc = DateTime.UtcNow
+            });
+            File.WriteAllText(Path.Combine(directory, "index.json"), JsonSerializer.Serialize(entries));
         }
 
         [Fact]
@@ -246,24 +266,107 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Load_RenamesAnOlderImgCoverAfterItsSignature()
+        public void Load_MovesALegacyCoverToItsContentAddressedName()
         {
             using (var temp = new TempDirectory())
             {
-                var first = new MediaCache(temp.Path);
-                first.Put(Track(coverUrl: "https://example/cover", cover: new byte[] { 1, 2, 3 }));
-                string img = Directory.GetFiles(temp.Path, "*.img").Single();
-
                 byte[] png = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-                File.WriteAllBytes(img, png);
+                File.WriteAllBytes(Path.Combine(temp.Path, "legacy.img"), png);
+                WriteLegacyIndex(temp.Path, ("Song", "legacy.img"));
 
-                var second = new MediaCache(temp.Path);
-                var restored = Track(coverUrl: "https://example/cover");
+                var cache = new MediaCache(temp.Path);
+                var restored = Track();
 
-                Assert.True(second.TryEnrich(restored));
+                Assert.True(cache.TryEnrich(restored));
                 Assert.Equal(png, restored.CoverBytes);
                 Assert.Single(Directory.GetFiles(temp.Path, "*.png"));
                 Assert.Empty(Directory.GetFiles(temp.Path, "*.img"));
+            }
+        }
+
+        [Fact]
+        public void Load_DeduplicatesLegacyCoversWithTheSameBytes()
+        {
+            using (var temp = new TempDirectory())
+            {
+                byte[] png = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+                File.WriteAllBytes(Path.Combine(temp.Path, "one.img"), png);
+                File.WriteAllBytes(Path.Combine(temp.Path, "two.img"), png);
+                WriteLegacyIndex(temp.Path, ("One", "one.img"), ("Two", "two.img"));
+
+                var cache = new MediaCache(temp.Path);
+                var one = Track("One");
+                var two = Track("Two");
+
+                Assert.True(cache.TryEnrich(one));
+                Assert.True(cache.TryEnrich(two));
+                Assert.Equal(png, one.CoverBytes);
+                Assert.Equal(png, two.CoverBytes);
+                Assert.Single(Directory.GetFiles(temp.Path, "*.png"));
+                Assert.Empty(Directory.GetFiles(temp.Path, "*.img"));
+            }
+        }
+
+        [Fact]
+        public void Put_StoresIdenticalCoversOnce()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02 };
+                TrackInfo first = Track("First", coverUrl: "https://example/one", cover: jpeg);
+                TrackInfo second = Track("Second", coverUrl: "https://example/two", cover: jpeg);
+
+                cache.Put(first);
+                cache.Put(second);
+
+                Assert.Single(Directory.GetFiles(temp.Path, "*.jpg"));
+                Assert.Equal(jpeg, cache.GetCover(first.Key, first.CoverUrl));
+                Assert.Equal(jpeg, cache.GetCover(second.Key, second.CoverUrl));
+            }
+        }
+
+        [Fact]
+        public void Remove_KeepsASharedCoverUntilTheLastReferenceIsGone()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02 };
+                TrackInfo first = Track("First", coverUrl: "https://example/cover", cover: jpeg);
+                TrackInfo second = Track("Second", coverUrl: "https://example/cover", cover: jpeg);
+                cache.Put(first);
+                cache.Put(second);
+
+                cache.Remove(first.Key);
+
+                Assert.Single(Directory.GetFiles(temp.Path, "*.jpg"));
+                Assert.Equal(jpeg, cache.GetCover(second.Key, second.CoverUrl));
+
+                cache.Remove(second.Key);
+
+                Assert.Empty(Directory.GetFiles(temp.Path, "*.jpg"));
+            }
+        }
+
+        [Fact]
+        public void Put_ReplacingASharedCoverKeepsTheFileForTheOtherTrack()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02 };
+                byte[] png = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+                TrackInfo first = Track("First", coverUrl: "https://example/one", cover: jpeg);
+                TrackInfo second = Track("Second", coverUrl: "https://example/two", cover: jpeg);
+                cache.Put(first);
+                cache.Put(second);
+
+                cache.Put(Track("First", coverUrl: "https://example/three", cover: png));
+
+                Assert.Single(Directory.GetFiles(temp.Path, "*.jpg"));
+                Assert.Single(Directory.GetFiles(temp.Path, "*.png"));
+                Assert.Equal(jpeg, cache.GetCover(second.Key, second.CoverUrl));
             }
         }
 
