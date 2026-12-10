@@ -635,6 +635,33 @@ namespace NowPlaying
             }
         }
 
+        // The generic playlist-items endpoint replaces the old /tracks one in the same way the
+        // add path does. Removing by URI deletes every occurrence of the track in the playlist.
+        public async Task<SpotifyActionOutcome> RemoveTrackFromPlaylistAsync(string playlistId, string trackId)
+        {
+            if (!IsConnected) return SpotifyActionOutcome.NotConnected;
+            if (DateTime.UtcNow < _rateLimitedUntil) return SpotifyActionOutcome.RateLimited;
+            if (string.IsNullOrEmpty(playlistId) || string.IsNullOrEmpty(trackId))
+            {
+                return SpotifyActionOutcome.Rejected;
+            }
+
+            try
+            {
+                string body = "{\"items\":[{\"uri\":\"" + LibraryUri(trackId) + "\"}]}";
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Delete,
+                           ApiEndpoint + "/playlists/" + Uri.EscapeDataString(playlistId) + "/items", body))
+                {
+                    return ClassifyAction(response, "removing a track from a playlist");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Could not remove a track from the playlist");
+                return SpotifyActionOutcome.Rejected;
+            }
+        }
+
         // Spotify has no endpoint that returns the playlists containing a track, so the card
         // keeps a local index. This method reads one playlist so that index can be refreshed
         // only when the playlist's snapshot_id changes. The fields filter keeps the response to

@@ -78,6 +78,43 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public void RemoveTrack_UpdatesTheChecksAndPersists()
+        {
+            using (var temp = new TempDirectory())
+            {
+                string path = Path.Combine(temp.Path, "playlist-membership.json");
+                var cache = new PlaylistMembershipCache(path);
+                cache.Update("one", "snapshot-1", new[] { "track-a", "track-b" });
+
+                cache.RemoveTrack("one", "track-a");
+
+                Assert.False(cache.Contains("one", "track-a"));
+                Assert.True(cache.Contains("one", "track-b"));
+                Assert.True(cache.HasCompleteData("one", "snapshot-1"));
+
+                var restored = new PlaylistMembershipCache(path);
+                Assert.False(restored.Contains("one", "track-a"));
+                Assert.True(restored.Contains("one", "track-b"));
+            }
+        }
+
+        [Fact]
+        public void RemoveTrack_IgnoresAnUnknownPlaylistOrTrack()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new PlaylistMembershipCache(Path.Combine(temp.Path, "playlist-membership.json"));
+                cache.AddTrack("one", "track-a");
+
+                cache.RemoveTrack("two", "track-a");
+                cache.RemoveTrack("one", "track-b");
+
+                Assert.True(cache.Contains("one", "track-a"));
+                Assert.False(cache.Contains("one", "track-b"));
+            }
+        }
+
+        [Fact]
         public void PlaylistsContaining_OnlyReturnsPlaylistsFromTheCurrentList()
         {
             using (var temp = new TempDirectory())

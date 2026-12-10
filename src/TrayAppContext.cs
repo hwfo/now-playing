@@ -86,7 +86,7 @@ namespace NowPlaying
             _form.LikeRequested += delegate { ToggleLike(); };
             _form.PlaylistsRequested += delegate { ShowPlaylists(false); };
             _form.PlaylistsRefreshRequested += delegate { ShowPlaylists(true); };
-            _form.PlaylistChosen += delegate(object sender, PlaylistInfo playlist) { AddToPlaylist(playlist); };
+            _form.PlaylistChosen += delegate(object sender, PlaylistInfo playlist) { TogglePlaylistMembership(playlist); };
             UpdateLibraryState();
             _reader.Changed += delegate
             {
@@ -1045,7 +1045,10 @@ namespace NowPlaying
             return ids;
         }
 
-        private async void AddToPlaylist(PlaylistInfo playlist)
+        // A checked playlist menu item removes the current track; an unchecked one adds it. The
+        // check comes from the same membership cache the menu was populated from, so a click
+        // always does what the check in front of the playlist says.
+        private async void TogglePlaylistMembership(PlaylistInfo playlist)
         {
             if (playlist == null || _disposed) return;
             TrackInfo info = _lastInfo;
@@ -1061,27 +1064,44 @@ namespace NowPlaying
                 }
                 if (!IsStillCurrent(info)) return;
 
-                SpotifyActionOutcome outcome = await _spotify.AddTrackToPlaylistAsync(playlist.Id, trackId);
+                bool remove = _membership.Contains(playlist.Id, trackId);
+                SpotifyActionOutcome outcome = remove
+                    ? await _spotify.RemoveTrackFromPlaylistAsync(playlist.Id, trackId)
+                    : await _spotify.AddTrackToPlaylistAsync(playlist.Id, trackId);
                 if (_disposed) return;
+
                 if (outcome == SpotifyActionOutcome.Accepted)
                 {
-                    _membership.AddTrack(playlist.Id, trackId);
+                    if (remove)
+                    {
+                        _membership.RemoveTrack(playlist.Id, trackId);
+                        Log.Information("Removed {Title} from the playlist {Playlist}",
+                            info.Title, playlist.Name);
+                    }
+                    else
+                    {
+                        _membership.AddTrack(playlist.Id, trackId);
+                        Log.Information("Added {Title} to the playlist {Playlist}",
+                            info.Title, playlist.Name);
+                    }
+
                     if (IsStillCurrent(info))
                     {
                         _form.SetPlaylistMembership(
                             _membership.PlaylistsContaining(_playlists.Snapshot(), trackId));
                     }
-                    Log.Information("Added {Title} to the playlist {Playlist}", info.Title, playlist.Name);
                 }
                 else
                 {
-                    ReportActionFailure(outcome, "add the song to a playlist");
+                    ReportActionFailure(outcome, remove
+                        ? "remove the song from the playlist"
+                        : "add the song to a playlist");
                 }
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Adding the track to a playlist failed");
-                ShowBalloon("Spotify", "Could not add the song to that playlist.", ToolTipIcon.Warning);
+                Log.Error(ex, "Changing the playlist membership failed");
+                ShowBalloon("Spotify", "Could not change the playlist.", ToolTipIcon.Warning);
             }
         }
 
