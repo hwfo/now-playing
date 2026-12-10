@@ -11,8 +11,8 @@ namespace NowPlaying
     // Spotify has no endpoint that answers "which playlists contain this track": every playlist
     // has to be read. Reading them all on every track change would exhaust the API quota, so the
     // track ids of each playlist are kept here and read again only when the playlist's
-    // snapshot_id changes. A track added from the card is recorded immediately, even before the
-    // next full read, so the plus turns green as soon as the add succeeds.
+    // snapshot_id changes. A track added or removed from the card is recorded immediately, even
+    // before the next full read, so the plus and the menu checks follow the action at once.
     internal sealed class PlaylistMembershipCache
     {
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
@@ -131,6 +131,23 @@ namespace NowPlaying
                 }
 
                 if (!entry.TrackIds.Add(trackId)) return;
+            }
+
+            Save();
+        }
+
+        // A track removed from the card is known to be gone even when the playlist has not been
+        // read again. The snapshot stays as it was, so the next scan notices the new snapshot
+        // and confirms the removal against Spotify.
+        public void RemoveTrack(string playlistId, string trackId)
+        {
+            if (string.IsNullOrEmpty(playlistId) || string.IsNullOrEmpty(trackId)) return;
+
+            lock (_sync)
+            {
+                Entry entry;
+                if (!_entries.TryGetValue(playlistId, out entry)) return;
+                if (!entry.TrackIds.Remove(trackId)) return;
             }
 
             Save();
