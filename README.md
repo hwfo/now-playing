@@ -174,7 +174,7 @@ The app keeps a disk cache in `%LOCALAPPDATA%\NowPlaying\cache` (or `%APPDATA%\N
 - Release year
 - The resolved Spotify track id for local-session songs
 
-Entries are keyed by track. The cache persists across restarts, is capped at 300 tracks / 80 MB, and is trimmed oldest-first. It avoids re-downloading covers, re-resolving year metadata, and searching for the same local song's Spotify id on later plays. It does **not** remove the need to poll the API to detect a track change; the Web API remains the live source.
+Entries are keyed by track. The cache persists across restarts, is capped at 300 tracks / 80 MB, and is trimmed oldest-first. It avoids re-downloading covers, re-resolving year metadata, and searching for the same local song's Spotify id on later plays. It does **not** remove the need to poll the API to detect a track change; the Web API remains the live source. Cover files are named by a hash of the track and cover URL plus the image format detected from the file signature (`.jpg`, `.png`, `.gif`, `.bmp`, `.webp`; `.img` when the format is not recognized).
 
 The playlist list shown by the plus button is cached separately in `%APPDATA%\NowPlaying\playlists.json` for an hour, with a **Refresh list** item in the menu. Only playlists you own or can collaborate on are listed, because Spotify refuses additions to followed playlists.
 
