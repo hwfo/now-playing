@@ -24,14 +24,15 @@ namespace NowPlaying.Tests
             };
         }
 
-        // Writes the index in the shape older builds used: per-track cover files and no
-        // ContentAddressed marker.
+        // Writes an index with legacy per-track cover names and no ContentAddressed marker. The
+        // keys use the current format so the test tracks can look their entries up; the old raw-key
+        // format is covered separately in MediaCacheIntegrityTests.
         private static void WriteLegacyIndex(string directory,
             params (string Title, string CoverFile)[] covers)
         {
             var entries = covers.Select(cover => new
             {
-                Key = cover.Title + "\u001fArtist\u001fAlbum",
+                Key = new TrackInfo { Title = cover.Title, Artist = "Artist", Album = "Album" }.Key,
                 Title = cover.Title,
                 Artist = "Artist",
                 Album = "Album",

@@ -1,25 +1,134 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 using Serilog;
 
 namespace NowPlaying
 {
+    internal enum StartupMode
+    {
+        Tray,
+        Preview,
+        Compare,
+        SettingsPreview,
+        AboutPreview
+    }
+
+    // Parsed command line. Kept pure and side-effect free so argument handling can be tested
+    // without the mutex, events, config, cache or any window.
+    internal sealed class StartupOptions
+    {
+        public StartupOptions(StartupMode mode, string outputPath, bool sample, bool lookupYear,
+            bool forcePlaying, bool useApi, bool show, bool settings)
+        {
+            Mode = mode;
+            OutputPath = outputPath;
+            Sample = sample;
+            LookupYear = lookupYear;
+            ForcePlaying = forcePlaying;
+            UseApi = useApi;
+            Show = show;
+            Settings = settings;
+        }
+
+        public StartupMode Mode { get; }
+        public string OutputPath { get; }
+        public bool Sample { get; }
+        public bool LookupYear { get; }
+        public bool ForcePlaying { get; }
+        public bool UseApi { get; }
+        public bool Show { get; }
+        public bool Settings { get; }
+
+        public bool IsDiagnostic
+        {
+            get { return Mode != StartupMode.Tray; }
+        }
+
+        public string DiagnosticFlag
+        {
+            get
+            {
+                switch (Mode)
+                {
+                    case StartupMode.Preview: return "--preview";
+                    case StartupMode.Compare: return "--compare";
+                    case StartupMode.SettingsPreview: return "--settings-preview";
+                    case StartupMode.AboutPreview: return "--about-preview";
+                    default: return string.Empty;
+                }
+            }
+        }
+    }
+
+    internal enum SecondInstanceAction
+    {
+        ExitSignaled,
+        BecomePrimary,
+        Retry,
+        GiveUp
+    }
+
+    internal static class SecondInstancePolicy
+    {
+        // Up to 50 retries after the first attempt, 100 ms apart: about 5 s after which a launch
+        // that cannot reach the running instance gives up with a clear message instead of
+        // silently doing nothing (the old code gave up after 1.5 s with no message).
+        internal const int RetryDelayMs = 100;
+        internal const int MaxRetries = 50;
+        // Once a signal is delivered, give a first instance that is shutting down this long to
+        // release the lock; if it does, this process takes over instead of vanishing.
+        internal const int SignalTakeoverGraceMs = 1500;
+
+        internal static int RetryWindowMs
+        {
+            get { return RetryDelayMs * MaxRetries; }
+        }
+
+        // Decides what to do after one attempt. We first ask the running tray app to show the
+        // card or open Settings; when its events are gone (it is exiting, or a diagnostic holds
+        // the lock) we try to acquire the mutex and take over. Failed attempts retry within the
+        // budget and then give up with a logged reason, never silently.
+        internal static SecondInstanceAction PlanAttempt(bool signalDelivered, bool mutexAcquired,
+            int retriesRemaining)
+        {
+            if (mutexAcquired) return SecondInstanceAction.BecomePrimary;
+            if (signalDelivered) return SecondInstanceAction.ExitSignaled;
+            return retriesRemaining > 0 ? SecondInstanceAction.Retry : SecondInstanceAction.GiveUp;
+        }
+
+        // A launch that could not signal the running instance still meant "show the card" (a
+        // plain second launch) or "open Settings" (--settings). Taking over as the running
+        // instance must preserve that intent, or the launch would silently stay in the tray.
+        internal static bool ShowOnStartAfterTakeover(bool showRequested, bool settingsRequested)
+        {
+            if (settingsRequested) return showRequested;
+            return true;
+        }
+    }
+
     internal static class Program
     {
         private const string MutexName = @"Local\NowPlaying.SingleInstance";
         private const string ShowEventName = @"Local\NowPlaying.Show";
         private const string SettingsEventName = @"Local\NowPlaying.Settings";
 
-        internal static TrayAppContext Context;
+        internal const int ExitCodeSuccess = 0;
+        internal const int ExitCodeInstanceBusy = 2;
+
+        private const int ListenerJoinTimeoutMs = 5000;
+
+        // Read by the listener thread; written before it starts and cleared after it is joined.
+        internal static volatile TrayAppContext Context;
 
         [STAThread]
-        private static void Main(string[] args)
+        private static int Main(string[] args)
         {
             Logging.Initialize();
             try
             {
-                MainCore(args);
+                return MainCore(args);
             }
             finally
             {
@@ -27,102 +136,322 @@ namespace NowPlaying
             }
         }
 
-        private static void MainCore(string[] args)
+        private static int MainCore(string[] args)
         {
-            int previewIndex = Array.IndexOf(args, "--preview");
-            if (previewIndex >= 0)
+            StartupOptions options = ParseArguments(args, AppContext.BaseDirectory);
+
+            // The diagnostic modes stay in the build and use the same single-instance mutex as the
+            // tray app. They construct SpotifyClient/MediaCache and can refresh tokens, save config
+            // and write the cache index (and a corrupt config produces a backup), so serializing
+            // them with the tray app and with each other is simpler and safer than trying to keep
+            // a separate read-only mode in sync with every write path. A diagnostic started while
+            // the tray app or another diagnostic holds the mutex exits with a clear message before
+            // loading any config, token, cache or UI.
+            if (options.IsDiagnostic)
             {
-                string previewPath = previewIndex + 1 < args.Length
-                    ? args[previewIndex + 1]
-                    : System.IO.Path.Combine(AppContext.BaseDirectory, "preview.png");
-                RenderPreview(previewPath,
-                    Array.IndexOf(args, "--sample") >= 0,
-                    Array.IndexOf(args, "--year") >= 0,
-                    Array.IndexOf(args, "--playing") >= 0,
-                    Array.IndexOf(args, "--api") >= 0);
-                return;
+                return RunDiagnostic(options);
             }
 
-            int compareIndex = Array.IndexOf(args, "--compare");
-            if (compareIndex >= 0)
+            using (var instance = new SingleInstanceLock(MutexName, out bool createdNew))
             {
-                string comparePath = compareIndex + 1 < args.Length
-                    ? args[compareIndex + 1]
-                    : System.IO.Path.Combine(AppContext.BaseDirectory, "compare.txt");
-                WriteComparison(comparePath);
-                return;
-            }
-
-            int settingsPreviewIndex = Array.IndexOf(args, "--settings-preview");
-            if (settingsPreviewIndex >= 0)
-            {
-                string settingsPath = settingsPreviewIndex + 1 < args.Length
-                    ? args[settingsPreviewIndex + 1]
-                    : System.IO.Path.Combine(AppContext.BaseDirectory, "settings.png");
-                RenderSettingsPreview(settingsPath);
-                return;
-            }
-
-            int aboutPreviewIndex = Array.IndexOf(args, "--about-preview");
-            if (aboutPreviewIndex >= 0)
-            {
-                string aboutPath = aboutPreviewIndex + 1 < args.Length
-                    ? args[aboutPreviewIndex + 1]
-                    : System.IO.Path.Combine(AppContext.BaseDirectory, "about.png");
-                RenderAboutPreview(aboutPath);
-                return;
-            }
-
-            bool createdNew;
-            using (var mutex = new Mutex(true, MutexName, out createdNew))
-            {
-                if (!createdNew)
+                if (createdNew)
                 {
-                    SignalExisting(args);
-                    return;
+                    return RunPrimary(options, takeover: false);
                 }
 
-                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
+                return ActivateExistingOrTakeOver(instance, options);
+            }
+        }
 
-                Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+        // Parses the command line explicitly. Diagnostic modes keep the precedence the old
+        // if-chain had: preview, then compare, then settings-preview, then about-preview. A mode's
+        // optional output path is only the token immediately after that mode and only when it does
+        // not start with "--", so "--preview --sample" uses the default preview path instead of
+        // creating a file named "--sample". Every other flag is order-insensitive.
+        internal static StartupOptions ParseArguments(string[] args, string baseDirectory)
+        {
+            string[] tokens = args ?? Array.Empty<string>();
+            string root = string.IsNullOrEmpty(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
+
+            bool sample = HasFlag(tokens, "--sample");
+            bool lookupYear = HasFlag(tokens, "--year");
+            bool forcePlaying = HasFlag(tokens, "--playing");
+            bool useApi = HasFlag(tokens, "--api");
+            bool show = HasFlag(tokens, "--show");
+            bool settings = HasFlag(tokens, "--settings");
+
+            int preview = Array.IndexOf(tokens, "--preview");
+            if (preview >= 0)
+            {
+                return new StartupOptions(StartupMode.Preview,
+                    PathAfterMode(tokens, preview, Path.Combine(root, "preview.png")),
+                    sample, lookupYear, forcePlaying, useApi, show, settings);
+            }
+
+            int compare = Array.IndexOf(tokens, "--compare");
+            if (compare >= 0)
+            {
+                return new StartupOptions(StartupMode.Compare,
+                    PathAfterMode(tokens, compare, Path.Combine(root, "compare.txt")),
+                    sample, lookupYear, forcePlaying, useApi, show, settings);
+            }
+
+            int settingsPreview = Array.IndexOf(tokens, "--settings-preview");
+            if (settingsPreview >= 0)
+            {
+                return new StartupOptions(StartupMode.SettingsPreview,
+                    PathAfterMode(tokens, settingsPreview, Path.Combine(root, "settings.png")),
+                    sample, lookupYear, forcePlaying, useApi, show, settings);
+            }
+
+            int aboutPreview = Array.IndexOf(tokens, "--about-preview");
+            if (aboutPreview >= 0)
+            {
+                return new StartupOptions(StartupMode.AboutPreview,
+                    PathAfterMode(tokens, aboutPreview, Path.Combine(root, "about.png")),
+                    sample, lookupYear, forcePlaying, useApi, show, settings);
+            }
+
+            return new StartupOptions(StartupMode.Tray, null, sample, lookupYear, forcePlaying,
+                useApi, show, settings);
+        }
+
+        private static bool HasFlag(string[] args, string flag)
+        {
+            return Array.IndexOf(args, flag) >= 0;
+        }
+
+        // The first argument after a mode is its output path only when it is present and is not
+        // another flag. An empty argument is treated as absent rather than as a path.
+        private static string PathAfterMode(string[] args, int modeIndex, string defaultPath)
+        {
+            int pathIndex = modeIndex + 1;
+            if (pathIndex >= args.Length) return defaultPath;
+            string candidate = args[pathIndex];
+            if (string.IsNullOrWhiteSpace(candidate)) return defaultPath;
+            if (candidate.StartsWith("--", StringComparison.Ordinal)) return defaultPath;
+            return candidate;
+        }
+
+        private static int RunDiagnostic(StartupOptions options)
+        {
+            using (var instance = new SingleInstanceLock(MutexName, out bool createdNew))
+            {
+                if (!createdNew && !instance.TryAcquire(0))
                 {
-                    Log.Fatal(e.Exception, "Unhandled UI exception");
-                };
-                AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+                    string message = "Now Playing is already running, so " + options.DiagnosticFlag +
+                                     " was not started. Close the running Now Playing app or wait for " +
+                                     "the other diagnostic command to finish, then try again.";
+                    Log.Warning(message);
+                    WriteError(message);
+                    return ExitCodeInstanceBusy;
+                }
+
+                Log.Information("Running {Diagnostic} diagnostic (output: {OutputPath})",
+                    options.DiagnosticFlag, options.OutputPath);
+                switch (options.Mode)
                 {
-                    Log.Fatal(e.ExceptionObject as Exception, "Unhandled application exception");
-                };
+                    case StartupMode.Preview:
+                        RenderPreview(options.OutputPath, options.Sample, options.LookupYear,
+                            options.ForcePlaying, options.UseApi);
+                        break;
+                    case StartupMode.Compare:
+                        WriteComparison(options.OutputPath);
+                        break;
+                    case StartupMode.SettingsPreview:
+                        RenderSettingsPreview(options.OutputPath);
+                        break;
+                    case StartupMode.AboutPreview:
+                        RenderAboutPreview(options.OutputPath);
+                        break;
+                    default:
+                        break;
+                }
+                return ExitCodeSuccess;
+            }
+        }
 
-                bool show = Array.IndexOf(args, "--show") >= 0;
-                bool settings = Array.IndexOf(args, "--settings") >= 0;
-
-                using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
-                using (var settingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SettingsEventName))
+        // Another process holds the mutex. Ask the running tray app to show the card or open
+        // Settings. If its events are gone (it is exiting, or a diagnostic holds the mutex), try
+        // to acquire the mutex and take over as the running instance instead of giving up
+        // silently. Retries are bounded and the final failure is logged and reported.
+        private static int ActivateExistingOrTakeOver(SingleInstanceLock instance, StartupOptions options)
+        {
+            int retriesRemaining = SecondInstancePolicy.MaxRetries;
+            while (true)
+            {
+                bool signalDelivered = TrySignalExisting(options.Settings);
+                // After a delivered signal the first instance may still be shutting down and exit
+                // before it acts on the request. Waiting briefly for the mutex lets this process
+                // take over instead of leaving the user with no running app.
+                bool mutexAcquired = instance.TryAcquire(signalDelivered
+                    ? SecondInstancePolicy.SignalTakeoverGraceMs
+                    : 0);
+                SecondInstanceAction action = SecondInstancePolicy.PlanAttempt(
+                    signalDelivered, mutexAcquired, retriesRemaining);
+                switch (action)
                 {
-                    var listener = new Thread(delegate()
-                    {
-                        var handles = new WaitHandle[] { showEvent, settingsEvent };
-                        while (true)
-                        {
-                            int index = WaitHandle.WaitAny(handles);
-                            TrayAppContext context = Context;
-                            if (context != null)
-                            {
-                                context.SignalShow(index == 1);
-                            }
-                        }
-                    });
-                    listener.IsBackground = true;
-                    listener.Name = "NowPlaying second-instance listener";
-                    listener.Start();
+                    case SecondInstanceAction.BecomePrimary:
+                        Log.Information("The previous instance is exiting; taking over as the running instance");
+                        return RunPrimary(options, takeover: true);
+                    case SecondInstanceAction.ExitSignaled:
+                        Log.Information("Asked the running instance to {Request}",
+                            options.Settings ? "open Settings" : "show the card");
+                        return ExitCodeSuccess;
+                    case SecondInstanceAction.Retry:
+                        retriesRemaining--;
+                        Thread.Sleep(SecondInstancePolicy.RetryDelayMs);
+                        break;
+                    default:
+                        return GiveUpSecondInstance();
+                }
+            }
+        }
 
-                    var context = new TrayAppContext(show, settings);
-                    Context = context;
+        // The mutex is held, but the running process never answered. Report it instead of
+        // exiting silently. The message box is only used for a normal launch; diagnostics report
+        // their conflict on stderr and in the log.
+        private static int GiveUpSecondInstance()
+        {
+            string message = "Now Playing could not reach the running instance. Another Now Playing " +
+                             "process (for example a diagnostic command) is holding the single-instance " +
+                             "lock. Wait for it to finish, then try again.";
+            Log.Warning("Could not activate the running instance after {WindowMs} ms; giving up. {Reason}",
+                SecondInstancePolicy.RetryWindowMs, message);
+            WriteError(message);
+            try
+            {
+                MessageBox.Show(message, "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    Log.Warning(ex, "Could not show the startup message");
+                }
+                catch
+                {
+                }
+            }
+            return ExitCodeInstanceBusy;
+        }
+
+        private static void WriteError(string message)
+        {
+            try
+            {
+                Console.Error.WriteLine(message);
+            }
+            catch
+            {
+                // A WinExe usually has no console to write to.
+            }
+        }
+
+        // Runs the tray app as the single instance. The named events exist before the context is
+        // constructed and the listener starts only after Context is assigned: a signal sent during
+        // startup stays set on the auto-reset event and is delivered once the listener runs, and
+        // the listener can never observe a null Context. On shutdown the listener is stopped and
+        // joined before the events are disposed.
+        private static int RunPrimary(StartupOptions options, bool takeover)
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+            {
+                Log.Fatal(e.Exception, "Unhandled UI exception");
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+            {
+                Log.Fatal(e.ExceptionObject as Exception, "Unhandled application exception");
+            };
+
+            bool showOnStart = takeover
+                ? SecondInstancePolicy.ShowOnStartAfterTakeover(options.Show, options.Settings)
+                : options.Show;
+            bool openSettings = options.Settings;
+
+            using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
+            using (var settingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SettingsEventName))
+            using (var stopEvent = new ManualResetEvent(false))
+            {
+                var context = new TrayAppContext(showOnStart, openSettings);
+                Context = context;
+
+                Thread listener = null;
+                try
+                {
+                    listener = StartListener(showEvent, settingsEvent, stopEvent);
                     Application.Run(context);
+                }
+                finally
+                {
+                    stopEvent.Set();
+                    JoinListener(listener);
                     Context = null;
                 }
+            }
+            return ExitCodeSuccess;
+        }
+
+        private static Thread StartListener(EventWaitHandle showEvent, EventWaitHandle settingsEvent,
+            WaitHandle stopEvent)
+        {
+            var handles = new WaitHandle[] { showEvent, settingsEvent, stopEvent };
+            var listener = new Thread(delegate()
+            {
+                while (true)
+                {
+                    int index;
+                    try
+                    {
+                        index = WaitHandle.WaitAny(handles);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "The second-instance listener stopped unexpectedly");
+                        return;
+                    }
+
+                    if (index == 2) return; // stopEvent: the tray app has finished
+                    TrayAppContext context = Context;
+                    if (context == null) return; // defensive: Context is cleared only after JoinListener
+                    try
+                    {
+                        context.SignalShow(index == 1);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "Could not deliver a second-instance signal");
+                    }
+                }
+            });
+            listener.IsBackground = true;
+            listener.Name = "NowPlaying second-instance listener";
+            listener.Start();
+            return listener;
+        }
+
+        private static void JoinListener(Thread listener)
+        {
+            if (listener == null) return;
+            try
+            {
+                if (!listener.Join(ListenerJoinTimeoutMs))
+                {
+                    Log.Warning("The second-instance listener did not stop within {TimeoutMs} ms; it will stop when the process exits",
+                        ListenerJoinTimeoutMs);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not stop the second-instance listener");
             }
         }
 
@@ -306,24 +635,82 @@ namespace NowPlaying
             }
         }
 
-        private static void SignalExisting(string[] args)
+        private static bool TrySignalExisting(bool settings)
         {
-            bool settings = Array.IndexOf(args, "--settings") >= 0;
             string name = settings ? SettingsEventName : ShowEventName;
-            for (int attempt = 0; attempt < 15; attempt++)
+            try
             {
+                using (var handle = EventWaitHandle.OpenExisting(name))
+                {
+                    handle.Set();
+                    return true;
+                }
+            }
+            catch (WaitHandleCannotBeOpenedException)
+            {
+                return false;
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+
+        // Owns the mutex for the lifetime of the run. Disposing releases ownership only after the
+        // event handles created inside RunPrimary have been disposed, so a launch that takes over
+        // never inherits stale events.
+        private sealed class SingleInstanceLock : IDisposable
+        {
+            private readonly Mutex _mutex;
+            private bool _owned;
+
+            public SingleInstanceLock(string name, out bool createdNew)
+            {
+                _mutex = new Mutex(true, name, out createdNew);
+                _owned = createdNew;
+            }
+
+            // Tries to take over the mutex from a previous owner. A zero timeout is a poll; a
+            // positive timeout gives a shutting-down instance time to release it.
+            public bool TryAcquire(int timeoutMs)
+            {
+                if (_owned) return true;
                 try
                 {
-                    using (var handle = EventWaitHandle.OpenExisting(name))
+                    if (!_mutex.WaitOne(timeoutMs)) return false;
+                    _owned = true;
+                    return true;
+                }
+                catch (AbandonedMutexException)
+                {
+                    // The previous owner exited without releasing the mutex; ownership is now ours.
+                    _owned = true;
+                    return true;
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_owned)
+                {
+                    try
                     {
-                        handle.Set();
-                        return;
+                        _mutex.ReleaseMutex();
+                    }
+                    catch (ApplicationException)
+                    {
+                        // Already released or not owned by this thread; closing the handle is enough.
                     }
                 }
-                catch
-                {
-                    Thread.Sleep(100);
-                }
+                _mutex.Dispose();
             }
         }
     }

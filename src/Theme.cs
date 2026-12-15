@@ -12,10 +12,30 @@ namespace NowPlaying
         public static readonly Color Border = Color.FromArgb(48, 48, 48);
         public static readonly Color Text = Color.FromArgb(245, 245, 245);
         public static readonly Color Muted = Color.FromArgb(166, 166, 166);
-        public static readonly Color Faint = Color.FromArgb(114, 114, 114);
+        // 138,138,138 keeps small informational text (Settings hints, About facts, card
+        // status, disabled labels) at or above WCAG AA 4.5:1 on #111111, #1C1C1C and #202020.
+        public static readonly Color Faint = Color.FromArgb(138, 138, 138);
+        // Dark text and glyphs drawn on Accent / AccentDim fills (selected segment, check mark,
+        // circle-check). OnAccent on AccentDim is 4.67:1, so a disabled selected segment stays
+        // readable instead of pairing a dim text colour with a bright accent fill.
+        public static readonly Color OnAccent = Color.FromArgb(8, 35, 18);
+        // The playing status used to pass Color.FromArgb(176, Theme.Accent) to TextRenderer,
+        // which ignores the alpha byte. This is that 69% accent pre-blended over the card's
+        // dark background, kept opaque and above WCAG AA on the card gradient.
+        public static readonly Color StatusPlaying = Color.FromArgb(28, 155, 73);
+        // "Rate limited" / "API unavailable" status and reconnect notices.
+        public static readonly Color Warning = Color.FromArgb(230, 190, 90);
+        // Outline/fill for disabled controls that would otherwise use the brighter enabled
+        // border or the accent fill, so a disabled state stays distinguishable.
+        public static readonly Color DisabledBorder = Color.FromArgb(90, 90, 90);
         public static readonly Color Accent = Color.FromArgb(30, 215, 96);
         public static readonly Color AccentDim = Color.FromArgb(24, 156, 72);
         public static readonly Color Track = Color.FromArgb(42, 42, 42);
+
+        // Layout and paint metrics are authored at 96 DPI. WinForms scales control bounds from
+        // the display DPI; owner-drawn paint has to apply the same factor to its device-pixel
+        // constants, and the rounded-corner region has to match the painted radius.
+        public const float DesignDpi = 96f;
 
         public static readonly Font TitleFont = MakeFont("Segoe UI Semibold", 13.5f, FontStyle.Regular);
         public static readonly Font ArtistFont = MakeFont("Segoe UI", 10.5f, FontStyle.Regular);
@@ -24,6 +44,12 @@ namespace NowPlaying
         public static readonly Font TinyFont = MakeFont("Segoe UI Semibold", 7.5f, FontStyle.Regular);
         public static readonly Font HeadingFont = MakeFont("Segoe UI Semibold", 19f, FontStyle.Regular);
         public static readonly Font SectionFont = MakeFont("Segoe UI Semibold", 10.5f, FontStyle.Regular);
+        // Shared per-control fonts: they live for the process, like the text fonts above, so
+        // controls never own (or double-dispose) a Font. IconButton's default and the card's
+        // heart/plus glyphs, plus the tray menu's bold "Show now playing" item, use these.
+        public static readonly Font IconFont = MakeFont("Segoe UI", 10f, FontStyle.Regular);
+        public static readonly Font SymbolFont = MakeFont("Segoe UI Symbol", 17f, FontStyle.Regular);
+        public static readonly Font BodyBoldFont = MakeFont("Segoe UI", 9.5f, FontStyle.Bold);
 
         private static Font MakeFont(string family, float size, FontStyle style)
         {
@@ -35,6 +61,36 @@ namespace NowPlaying
             {
                 return new Font("Segoe UI", size, style, GraphicsUnit.Point);
             }
+        }
+
+        public static float DpiScale(int dpi)
+        {
+            return dpi <= 0 ? 1f : dpi / DesignDpi;
+        }
+
+        public static float Scale(int dpi, float value)
+        {
+            return value * DpiScale(dpi);
+        }
+
+        // Rounds like WinForms' own auto-scaling (midpoint to even) so a scaled control and a
+        // scaled paint metric land on the same device pixels.
+        public static int ScaleInt(int dpi, float value)
+        {
+            return (int)Math.Round(value * DpiScale(dpi));
+        }
+
+        // A form declares its design DPI and WinForms multiplies by currentDpi / AutoScaleDimensions.
+        // A test can lay a form out for a simulated display DPI on any machine by asking for the
+        // AutoScaleDimensions that produce targetDpi / DesignDpi; zero keeps the normal design DPI.
+        public static SizeF AutoScaleDimensionsFor(int simulatedDpi, SizeF currentAutoScaleDimensions)
+        {
+            if (simulatedDpi <= 0) return new SizeF(DesignDpi, DesignDpi);
+            double currentWidth = currentAutoScaleDimensions.Width > 0 ? currentAutoScaleDimensions.Width : DesignDpi;
+            double currentHeight = currentAutoScaleDimensions.Height > 0 ? currentAutoScaleDimensions.Height : DesignDpi;
+            return new SizeF(
+                (float)(currentWidth * DesignDpi / simulatedDpi),
+                (float)(currentHeight * DesignDpi / simulatedDpi));
         }
 
         public static GraphicsPath RoundedRect(RectangleF bounds, float radius)

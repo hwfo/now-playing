@@ -1,7 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -23,6 +25,12 @@ namespace NowPlaying
         private readonly SpotifyClient _spotify;
         private readonly Action _onChanged;
         private readonly Action<int> _onOpacityPreview;
+        private readonly Func<DialogResult> _saveFailurePrompt;
+        private readonly Func<string, Task<bool>> _connectAsync;
+        private readonly Func<string, bool> _copyToClipboard;
+        private readonly Func<bool> _readStartup;
+        private readonly Action<bool> _writeStartup;
+        private readonly Action<string> _showConnectFailure;
         private readonly TextBox _clientId;
         private readonly Button _connect;
         private readonly Button _disconnect;
@@ -31,17 +39,46 @@ namespace NowPlaying
         private readonly CheckBox _artCheck;
         private readonly CheckBox _yearCheck;
         private readonly CheckBox _startupCheck;
-        private bool _loading;
+        private readonly Font _codeFont;
+        private bool _initializing;
+        private bool _connecting;
+        private bool _shutdownClose;
 
         public SettingsForm(AppConfig config, SpotifyClient spotify, Action onChanged,
-            Action<int> onOpacityPreview)
+            Action<int> onOpacityPreview) : this(config, spotify, onChanged, onOpacityPreview, 0)
         {
-            _loading = true;
+        }
+
+        // simulatedDpi is a test seam: zero lays the dialog out for the real display, while a
+        // value such as 144 or 192 lays it out for that simulated display DPI. Layout stays
+        // suspended until every control exists so WinForms scales the dialog and its children
+        // together; assigning AutoScaleDimensions before adding the controls scaled the form
+        // but left the controls at their unscaled 96-DPI coordinates.
+        // The optional delegates are test seams: simulatedDpi, saveFailurePrompt, connectAsync,
+        // clipboardWriter, readStartup, writeStartup and connectFailurePrompt let tests drive the
+        // dialog's real logic without a browser, a real clipboard, the registry, a modal message
+        // box or a real settings file. Production callers use the Spotify client, Clipboard,
+        // StartupManager and the app's own config path.
+        internal SettingsForm(AppConfig config, SpotifyClient spotify, Action onChanged,
+            Action<int> onOpacityPreview, int simulatedDpi, Func<DialogResult> saveFailurePrompt = null,
+            Func<string, Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
+            Func<bool> readStartup = null, Action<bool> writeStartup = null,
+            Action<string> connectFailurePrompt = null)
+        {
+            _initializing = true;
             _config = config;
             _spotify = spotify;
             _onChanged = onChanged;
             _onOpacityPreview = onOpacityPreview;
+            _saveFailurePrompt = saveFailurePrompt;
+            _connectAsync = connectAsync ?? (clientId => _spotify.ConnectAsync(clientId));
+            _copyToClipboard = clipboardWriter ?? DefaultCopyToClipboard;
+            _readStartup = readStartup ?? StartupManager.IsEnabled;
+            _writeStartup = writeStartup ?? StartupManager.SetEnabled;
+            _showConnectFailure = connectFailurePrompt ?? DefaultShowConnectFailure;
+            _codeFont = new Font("Consolas", 9f, FontStyle.Regular, GraphicsUnit.Point);
 
+            SuspendLayout();
             Text = "Now Playing settings";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -54,7 +91,7 @@ namespace NowPlaying
             TopMost = true;
             KeyPreview = true;
             AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleDimensions = Theme.AutoScaleDimensionsFor(simulatedDpi, CurrentAutoScaleDimensions);
 
             var heading = MakeLabel("Settings", Theme.HeadingFont, Theme.Text, 20, 20, 520, 34);
             var subtitle = MakeLabel("Now Playing for Spotify", Theme.BodyFont, Theme.Muted, 20, 54, 520, 22);
@@ -105,22 +142,11 @@ namespace NowPlaying
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = Color.FromArgb(32, 32, 32),
                 ForeColor = Theme.Muted,
-                Font = new Font("Consolas", 9f, FontStyle.Regular, GraphicsUnit.Point)
+                Font = _codeFont
             };
             var copyButton = MakeButton("Copy", 86, false);
             copyButton.Location = new Point(454, 222);
-            copyButton.Click += delegate
-            {
-                try
-                {
-                    Clipboard.SetText(SpotifyClient.RedirectUri);
-                    _status.Text = "Redirect URI copied.";
-                    _status.ForeColor = Theme.Muted;
-                }
-                catch
-                {
-                }
-            };
+            copyButton.Click += delegate { CopyRedirectUri(); };
 
             var clientLabel = MakeLabel("Client ID:", Theme.SmallFont, Theme.Text, 20, 260, 100, 20);
             _clientId = new TextBox
@@ -131,21 +157,24 @@ namespace NowPlaying
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = Color.FromArgb(32, 32, 32),
                 ForeColor = Theme.Text,
-                Font = new Font("Consolas", 9f, FontStyle.Regular, GraphicsUnit.Point)
+                Font = _codeFont
             };
 
-            _connect = MakeButton("Connect Spotify", 132, true);
+            _connect = MakeButton(ConnectButtonText(_spotify.ReconnectRequired, _spotify.NeedsReconnect), 132, true);
             _connect.Location = new Point(20, 322);
             _connect.Click += ConnectClicked;
-            if (_spotify.NeedsReconnect) _connect.Text = "Reconnect Spotify";
 
             _disconnect = MakeButton("Disconnect", 110, false);
             _disconnect.Location = new Point(162, 322);
             _disconnect.Enabled = _spotify.IsConnected;
             _disconnect.Click += DisconnectClicked;
 
-            _status = MakeLabel(ConnectionStatusText(), Theme.SmallFont, ConnectionStatusColor(),
+            ConnectionUiState initialStatus = DescribeConnectionUi(_spotify.ReconnectRequired,
+                _spotify.ReconnectReason, _spotify.NeedsReconnect, _spotify.IsConnected,
+                _spotify.IsRateLimited, _config.PreferredSource);
+            _status = MakeLabel(initialStatus.StatusText, Theme.SmallFont, initialStatus.StatusColor,
                 286, 329, 254, 20);
+            _status.AccessibleDescription = initialStatus.AccessibleDescription;
 
             var premiumNote = MakeLabel("Playback controls require Spotify Premium.",
                 Theme.TinyFont, Theme.Faint, 20, 354, 320, 16);
@@ -165,7 +194,7 @@ namespace NowPlaying
             _sourcePicker.SelectedIndexChanged += SourceChanged;
 
             var sourceHint = MakeLabel(
-                "Spotify API while connected. Local session: no API requests, connection kept.",
+                "Local: metadata local; Spotify handles track IDs, likes and playlists on demand when connected.",
                 Theme.SmallFont, Theme.Faint, 20, 418, 520, 18);
 
             var opacityLabel = MakeLabel("Opacity", Theme.SmallFont, Theme.Text,
@@ -193,7 +222,7 @@ namespace NowPlaying
                 Theme.TinyFont, Theme.Faint, 150, 482, 300, 16);
             opacitySlider.ValueChanged += delegate
             {
-                if (_loading) return;
+                if (_initializing) return;
                 _config.Opacity = opacitySlider.Value;
                 opacityValue.Text = opacitySlider.Value + "%";
                 if (_onOpacityPreview != null) _onOpacityPreview(opacitySlider.Value);
@@ -216,7 +245,7 @@ namespace NowPlaying
             };
 
             var privacy = MakeLabel(
-                "When enabled, the song title, artist and album are sent to deezer.com. " +
+                "When enabled, the song title and artist are sent to deezer.com; the album is matched locally. " +
                 "No account details are shared, and results are cached.",
                 Theme.SmallFont, Theme.Faint, 40, 560, 492, 32);
 
@@ -225,7 +254,7 @@ namespace NowPlaying
                 Text = "Start with Windows (keeps the app in the tray after sign-in)",
                 Location = new Point(20, 598),
                 Size = new Size(500, 24),
-                Checked = StartupManager.IsEnabled()
+                Checked = _readStartup()
             };
             _startupCheck.CheckedChanged += StartupChanged;
 
@@ -265,8 +294,10 @@ namespace NowPlaying
             Controls.Add(_startupCheck);
             Controls.Add(closeButton);
             Controls.Add(footer);
+            ResumeLayout(false);
 
-            _loading = false;
+            _initializing = false;
+            _spotify.ConnectionChanged += OnSpotifyConnectionChanged;
             KeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Escape) Close();
@@ -279,121 +310,410 @@ namespace NowPlaying
             NativeMethods.EnableDarkTitleBar(Handle);
         }
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _shutdownClose = true;
+                _spotify.ConnectionChanged -= OnSpotifyConnectionChanged;
+            }
+            try
+            {
+                base.Dispose(disposing);
+            }
+            finally
+            {
+                if (disposing) _codeFont.Dispose();
+            }
+        }
+
+        // Applies the dialog's values to the in-memory config and attempts one save. Kept separate
+        // from closing so tests can verify the result without showing a message box.
+        internal bool TryPersistSettings()
         {
             _config.UseAlbumArtTrayIcon = _artCheck.Checked;
             _config.LookUpReleaseYear = _yearCheck.Checked;
-            _config.SpotifyClientId = _clientId.Text.Trim();
+            // A client ID typed while a connection is still stored cannot be applied on its own:
+            // the saved refresh token belongs to the old client ID. Only a disconnected state (no
+            // refresh token) may adopt the typed ID as a convenience for the next login; Disconnect
+            // clears it together with the token, so closing cannot reseed a stale value.
+            string typedClientId = _clientId.Text.Trim();
+            if (ShouldPersistTypedClientId(_config.RefreshTokenProtected, typedClientId,
+                    _config.SpotifyClientId))
+            {
+                _config.SpotifyClientId = typedClientId;
+            }
+            else
+            {
+                _clientId.Text = _config.SpotifyClientId ?? string.Empty;
+            }
             var source = _sourcePicker.SelectedIndex;
             if (source >= 0 && source < SourceOrder.Length) _config.PreferredSource = SourceOrder[source];
-            _config.Save();
+            return _config.TrySave();
+        }
+
+        // A failed save keeps the dialog open (and its controls intact) unless the user explicitly
+        // chooses to close without persisting. The prompt is injectable for tests; production uses
+        // a warning box whose default button keeps the dialog open.
+        internal bool HandleClosing(FormClosingEventArgs e)
+        {
+            if (_shutdownClose)
+            {
+                // Shutdown path: persist what can be saved without showing a prompt or invoking
+                // TrayAppContext callbacks, then let the dialog close before the tray context
+                // disposes the card and notify icon.
+                try
+                {
+                    if (!TryPersistSettings())
+                    {
+                        Log.Warning("Could not save settings while closing the settings dialog for shutdown");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Could not save settings while closing the settings dialog for shutdown");
+                }
+                return true;
+            }
+            if (!TryPersistSettings())
+            {
+                Log.Warning("Could not save settings while closing the settings dialog");
+                DialogResult choice = _saveFailurePrompt != null
+                    ? _saveFailurePrompt()
+                    : MessageBox.Show(this,
+                        "Settings could not be saved.\n\nClose anyway without saving? Choose No to keep this dialog open and try again.",
+                        "Now Playing", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2);
+                if (choice != DialogResult.Yes)
+                {
+                    e.Cancel = true;
+                    return false;
+                }
+            }
             if (_onChanged != null) _onChanged();
+            return true;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!HandleClosing(e)) return;
             base.OnFormClosing(e);
+        }
+
+        // Called by TrayAppContext before it closes this dialog during shutdown. The dialog then
+        // saves best-effort, skips its prompt and onChanged callback, and ignores in-flight
+        // connection/connect completions.
+        internal void PrepareForShutdown()
+        {
+            _shutdownClose = true;
         }
 
         private async void ConnectClicked(object sender, EventArgs e)
         {
-            _loading = true;
+            await RunConnectAsync();
+        }
+
+        // The connect flow is separate from the click handler so tests can await it with an
+        // injected connectAsync seam (no browser or socket) and observe the connecting state.
+        internal async Task RunConnectAsync()
+        {
+            if (_initializing || _connecting || _shutdownClose) return;
+            _connecting = true;
             _connect.Enabled = false;
             _disconnect.Enabled = false;
             _clientId.Enabled = false;
             _sourcePicker.Enabled = false;
             _status.Text = "Waiting for Spotify login in your browser\u2026";
             _status.ForeColor = Theme.Muted;
+            _status.AccessibleDescription = string.Empty;
 
             try
             {
-                await _spotify.ConnectAsync(_clientId.Text.Trim());
-                if (IsDisposed) return;
-                _clientId.Text = _config.SpotifyClientId;
-                UpdateConnectionStatus();
-                _disconnect.Enabled = true;
-                if (_onChanged != null) _onChanged();
+                bool connected = await _connectAsync(_clientId.Text.Trim());
+                if (IsDisposed || _shutdownClose) return;
+                if (connected) _clientId.Text = _config.SpotifyClientId ?? string.Empty;
             }
             catch (Exception ex)
             {
-                if (IsDisposed) return;
-                _status.Text = "Not connected.";
-                _status.ForeColor = Color.FromArgb(255, 128, 128);
-                MessageBox.Show(this, ex.Message, "Spotify connection",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (IsDisposed || _shutdownClose) return;
+                // Refresh before the prompt so the dialog behind it already shows the real state
+                // (old connection still active, disconnected, or reconnect/auth failure).
+                RefreshConnectionUi();
+                ShowConnectFailure(ex);
             }
             finally
             {
-                _loading = false;
-                if (!IsDisposed)
-                {
-                    _connect.Enabled = true;
-                    _clientId.Enabled = true;
-                    _sourcePicker.Enabled = true;
-                    _connect.Text = _spotify.NeedsReconnect ? "Reconnect Spotify" : "Connect Spotify";
-                    if (!_disconnect.Enabled) _disconnect.Enabled = _spotify.IsConnected;
-                }
+                _connecting = false;
+                if (!IsDisposed && !_shutdownClose) RefreshConnectionUi();
             }
+        }
+
+        private void ShowConnectFailure(Exception ex)
+        {
+            if (_shutdownClose || IsDisposed) return;
+            // ex.Message is produced by SpotifyClient and never contains tokens, codes or verifiers.
+            string detail = ex == null ? string.Empty : ex.Message;
+            if (_spotify.ReconnectRequired && !string.IsNullOrEmpty(_spotify.ReconnectReason) &&
+                detail.IndexOf(_spotify.ReconnectReason, StringComparison.Ordinal) < 0)
+            {
+                detail = detail.Length == 0
+                    ? _spotify.ReconnectReason
+                    : detail + "\n\n" + _spotify.ReconnectReason;
+            }
+            _showConnectFailure(detail);
+        }
+
+        private void DefaultShowConnectFailure(string detail)
+        {
+            MessageBox.Show(this, detail, "Spotify connection",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        // Applies a disconnect to the client and makes the dialog reflect the real state. Split
+        // from the click handler so tests can drive it with a temp config and no message box.
+        internal bool ApplyDisconnect()
+        {
+            if (_initializing || _connecting || _shutdownClose) return false;
+            if (!_spotify.Disconnect())
+            {
+                Log.Warning("Could not persist the disconnected Spotify state");
+                RefreshConnectionUi();
+                return false;
+            }
+            _clientId.Text = _config.SpotifyClientId ?? string.Empty;
+            RefreshConnectionUi();
+            return true;
         }
 
         private void DisconnectClicked(object sender, EventArgs e)
         {
+            if (_initializing || _connecting || _shutdownClose) return;
             var answer = MessageBox.Show(this,
-                "Disconnect Spotify? The app will fall back to the local Windows media session, release years will use Deezer, and high-resolution covers will be removed.",
+                "Disconnect Spotify? The app will fall back to the local Windows media session and release years will use Deezer. Cached album art stays on this PC.",
                 "Disconnect Spotify", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (answer != DialogResult.Yes) return;
+            if (_shutdownClose) return;
 
-            _spotify.Disconnect();
-            UpdateConnectionStatus();
-            _disconnect.Enabled = false;
-            if (_onChanged != null) _onChanged();
+            if (!ApplyDisconnect())
+            {
+                if (_shutdownClose) return;
+                MessageBox.Show(this,
+                    "Spotify could not be disconnected because the settings could not be saved. Check that the settings folder is writable and try again.",
+                    "Disconnect Spotify", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void SourceChanged(object sender, EventArgs e)
         {
-            if (_loading) return;
+            if (_initializing || _connecting || _shutdownClose) return;
             int index = _sourcePicker.SelectedIndex;
             if (index < 0 || index >= SourceOrder.Length) return;
 
             _config.PreferredSource = SourceOrder[index];
-            _config.Save();
-            UpdateConnectionStatus();
+            if (!_config.TrySave())
+            {
+                Log.Warning("Could not save the metadata source preference");
+                MessageBox.Show(this,
+                    "Could not save settings. The selected source will apply for this session but may not persist.",
+                    "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            RefreshConnectionUi();
             if (_onChanged != null) _onChanged();
         }
 
-        private string ConnectionStatusText()
+        // Copies the redirect URI and reports either outcome in the status line (no modal prompt
+        // for a routine copy, and no silent failure when the clipboard is unavailable).
+        internal void CopyRedirectUri()
         {
-            if (_spotify.NeedsReconnect) return "Reconnect to grant the new permissions";
-            if (!_spotify.IsConnected) return "Not connected.";
-            return _config.PreferredSource == MetadataSource.Local
-                ? "Connected \u00B7 local source selected"
-                : "Connected \u00B7 web + phone";
+            if (_shutdownClose || IsDisposed) return;
+            bool copied;
+            try
+            {
+                copied = _copyToClipboard(SpotifyClient.RedirectUri);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not copy the redirect URI to the clipboard");
+                copied = false;
+            }
+            if (copied)
+            {
+                _status.Text = "Redirect URI copied.";
+                _status.ForeColor = Theme.Muted;
+                _status.AccessibleDescription = string.Empty;
+                return;
+            }
+            Log.Warning("Could not copy the redirect URI to the clipboard");
+            _status.Text = "Could not copy the Redirect URI.";
+            _status.ForeColor = Theme.Warning;
+            _status.AccessibleDescription = "Could not copy the Redirect URI to the clipboard.";
         }
 
-        private Color ConnectionStatusColor()
+        private static bool DefaultCopyToClipboard(string text)
         {
-            if (_spotify.NeedsReconnect) return Color.FromArgb(230, 190, 90);
-            return _spotify.IsConnected ? Theme.Accent : Theme.Muted;
+            try
+            {
+                Clipboard.SetText(text);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
-        private void UpdateConnectionStatus()
+        // Subscribes to the client's connection/auth-state changes so a background token failure
+        // or a disconnect is reflected while the dialog is open. The client may raise the event
+        // from a background thread, and the dialog may already be closing or disposed.
+        private void OnSpotifyConnectionChanged(object sender, EventArgs e)
         {
-            _status.Text = ConnectionStatusText();
-            _status.ForeColor = ConnectionStatusColor();
+            if (_shutdownClose || IsDisposed || Disposing) return;
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new Action(ApplyConnectionEvent));
+                }
+                catch
+                {
+                }
+                return;
+            }
+            ApplyConnectionEvent();
+        }
+
+        private void ApplyConnectionEvent()
+        {
+            if (_shutdownClose || IsDisposed || Disposing || _initializing || _connecting) return;
+            if (ShouldClearClientId(_spotify.IsConnected, _spotify.ReconnectRequired))
+            {
+                // Disconnect clears the stored client ID/token; mirror that in the text box so a
+                // later close cannot write the old ID back into the config with an empty token.
+                _clientId.Text = _config.SpotifyClientId ?? string.Empty;
+            }
+            RefreshConnectionUi();
+        }
+
+        // Applies the pure connection description to the dialog. ConnectionChanged and the
+        // connect/disconnect flows both go through here, so the label, colour, button text and
+        // enabled state always reflect the client's actual state rather than the last action.
+        internal void RefreshConnectionUi()
+        {
+            if (_shutdownClose || IsDisposed || Disposing) return;
+            ConnectionUiState state = DescribeConnectionUi(_spotify.ReconnectRequired,
+                _spotify.ReconnectReason, _spotify.NeedsReconnect, _spotify.IsConnected,
+                _spotify.IsRateLimited, _config.PreferredSource);
+            _status.Text = state.StatusText;
+            _status.ForeColor = state.StatusColor;
+            _status.AccessibleDescription = state.AccessibleDescription;
+            _connect.Text = state.ConnectButtonText;
+            if (!_initializing && !_connecting)
+            {
+                _connect.Enabled = true;
+                _disconnect.Enabled = state.DisconnectEnabled;
+                _clientId.Enabled = true;
+                _sourcePicker.Enabled = true;
+            }
         }
 
         private void StartupChanged(object sender, EventArgs e)
         {
-            if (_loading) return;
+            if (_initializing || _shutdownClose) return;
             try
             {
-                StartupManager.SetEnabled(_startupCheck.Checked);
+                _writeStartup(_startupCheck.Checked);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this,
                     "Could not update the Windows startup entry.\n\n" + ex.Message,
                     "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                _loading = true;
-                _startupCheck.Checked = StartupManager.IsEnabled();
-                _loading = false;
+                if (_shutdownClose) return;
+                _initializing = true;
+                try
+                {
+                    _startupCheck.Checked = _readStartup();
+                }
+                finally
+                {
+                    _initializing = false;
+                }
             }
+        }
+
+        // ---- Pure connection-display decisions (testable without controls or network) ----
+
+        internal static string ConnectButtonText(bool reconnectRequired, bool needsReconnect)
+        {
+            return reconnectRequired || needsReconnect ? "Reconnect Spotify" : "Connect Spotify";
+        }
+
+        internal static ConnectionUiState DescribeConnectionUi(bool reconnectRequired, string reconnectReason,
+            bool needsReconnect, bool connected, bool rateLimited, MetadataSource preferredSource)
+        {
+            if (reconnectRequired)
+            {
+                return new ConnectionUiState(ReconnectNoticeText(reconnectReason), Theme.Warning,
+                    ConnectButtonText(true, needsReconnect), false, reconnectReason ?? string.Empty);
+            }
+            if (!connected)
+            {
+                return new ConnectionUiState("Not connected.", Theme.Muted,
+                    ConnectButtonText(false, needsReconnect), false, string.Empty);
+            }
+            if (needsReconnect)
+            {
+                return new ConnectionUiState("Reconnect to grant the new permissions", Theme.Warning,
+                    ConnectButtonText(false, true), true, string.Empty);
+            }
+            if (rateLimited)
+            {
+                // IsRateLimited includes both Web API and token-endpoint backoff; show it as a
+                // temporary warning while the connection itself is still stored.
+                return new ConnectionUiState("Connected \u00B7 Spotify is limiting requests", Theme.Warning,
+                    ConnectButtonText(false, false), true, string.Empty);
+            }
+            return new ConnectionUiState(
+                preferredSource == MetadataSource.Local
+                    ? "Connected \u00B7 local source selected"
+                    : "Connected \u00B7 web + phone",
+                Theme.Accent, ConnectButtonText(false, false), true, string.Empty);
+        }
+
+        // A concise status-line wording for the task-010 auth-failure reasons. Unknown reasons
+        // still say "Reconnect required." rather than claiming the account is disconnected; the
+        // full non-secret reason stays available as the accessible description and in the
+        // failed-connect prompt.
+        internal static string ReconnectNoticeText(string reconnectReason)
+        {
+            string reason = reconnectReason ?? string.Empty;
+            if (reason.IndexOf("client ID", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "Reconnect required \u00B7 check Client ID";
+            }
+            if (reason.IndexOf("expired", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                reason.IndexOf("revoked", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "Reconnect required \u00B7 login expired";
+            }
+            return "Reconnect required.";
+        }
+
+        // A disconnected state with no reconnect-required flag owns no stored client ID, so the
+        // text box may be reset to the config (empty after Disconnect) without losing an edit.
+        internal static bool ShouldClearClientId(bool connected, bool reconnectRequired)
+        {
+            return !connected && !reconnectRequired;
+        }
+
+        // A typed client ID is only safe to persist when no refresh token is stored (nothing to
+        // mismatch) or it matches the stored ID. Otherwise the saved token would belong to a
+        // different client, so the edit is discarded and the dialog returns to the stored ID.
+        internal static bool ShouldPersistTypedClientId(string storedRefreshTokenProtected,
+            string typedClientId, string storedClientId)
+        {
+            return string.IsNullOrEmpty(storedRefreshTokenProtected) ||
+                   string.Equals(typedClientId, storedClientId, StringComparison.Ordinal);
         }
 
         private static Label MakeLabel(string text, Font font, Color color,
@@ -441,5 +761,26 @@ namespace NowPlaying
             button.FlatAppearance.MouseDownBackColor = accent ? Theme.AccentDim : Color.FromArgb(56, 56, 56);
             return button;
         }
+    }
+
+    // The pure, user-visible connection state the dialog shows: status text/colour, connect button
+    // label, whether Disconnect is available, and the full non-secret reason for screen readers.
+    internal sealed class ConnectionUiState
+    {
+        public ConnectionUiState(string statusText, Color statusColor, string connectButtonText,
+            bool disconnectEnabled, string accessibleDescription)
+        {
+            StatusText = statusText;
+            StatusColor = statusColor;
+            ConnectButtonText = connectButtonText;
+            DisconnectEnabled = disconnectEnabled;
+            AccessibleDescription = accessibleDescription;
+        }
+
+        public string StatusText { get; }
+        public Color StatusColor { get; }
+        public string ConnectButtonText { get; }
+        public bool DisconnectEnabled { get; }
+        public string AccessibleDescription { get; }
     }
 }

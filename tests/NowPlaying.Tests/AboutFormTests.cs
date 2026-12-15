@@ -1,3 +1,5 @@
+using System;
+using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using Xunit;
@@ -52,6 +54,59 @@ namespace NowPlaying.Tests
                 Assert.All(links, link => Assert.StartsWith("https://", (string)link.Tag));
                 Assert.Equal("https://github.com/hwfo/now-playing", (string)links[0].Tag);
             }
+        }
+
+        [Fact]
+        public void AboutForm_KeepsItsLayoutAt96Dpi()
+        {
+            using (var form = new AboutForm(96))
+            {
+                Assert.Equal(new Size(480, 422), form.ClientSize);
+                Assert.Equal(new Rectangle(24, 24, 64, 64),
+                    form.Controls.OfType<PictureBox>().Single().Bounds);
+
+                Button close = form.Controls.OfType<Button>().Single();
+                Assert.Equal(new Rectangle(354, 374, 102, 34), close.Bounds);
+                Assert.Equal(24, form.ClientSize.Width - close.Right);
+                Assert.Equal(14, form.ClientSize.Height - close.Bottom);
+            }
+        }
+
+        [Theory]
+        [InlineData(120)]
+        [InlineData(144)]
+        [InlineData(192)]
+        public void AboutForm_ChildControlsScaleWithTheForm(int simulatedDpi)
+        {
+            using (var baseline = new AboutForm(96))
+            using (var scaled = new AboutForm(simulatedDpi))
+            {
+                Assert.Equal(Scaled(480, simulatedDpi), scaled.ClientSize.Width);
+                Assert.Equal(Scaled(422, simulatedDpi), scaled.ClientSize.Height);
+                Assert.Equal(baseline.Controls.Count, scaled.Controls.Count);
+
+                for (int i = 0; i < baseline.Controls.Count; i++)
+                {
+                    Control expected = baseline.Controls[i];
+                    Control actual = scaled.Controls[i];
+                    Assert.Equal(expected.GetType(), actual.GetType());
+                    Assert.Equal(Scaled(expected.Left, simulatedDpi), actual.Left);
+                    Assert.Equal(Scaled(expected.Top, simulatedDpi), actual.Top);
+                    Assert.Equal(Scaled(expected.Width, simulatedDpi), actual.Width);
+                    Assert.Equal(Scaled(expected.Height, simulatedDpi), actual.Height);
+                }
+
+                Button close = scaled.Controls.OfType<Button>().Single();
+                Assert.Equal(new Rectangle(Scaled(354, simulatedDpi), Scaled(374, simulatedDpi),
+                    Scaled(102, simulatedDpi), Scaled(34, simulatedDpi)), close.Bounds);
+                Assert.Equal(Scaled(24, simulatedDpi), scaled.ClientSize.Width - close.Right);
+                Assert.Equal(Scaled(14, simulatedDpi), scaled.ClientSize.Height - close.Bottom);
+            }
+        }
+
+        private static int Scaled(int value, int simulatedDpi)
+        {
+            return (int)Math.Round(value * (simulatedDpi / 96f));
         }
     }
 }

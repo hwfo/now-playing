@@ -13,16 +13,21 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
+
+      - name: Show .NET SDK version
+        run: dotnet --version
 
       - name: Run unit tests
         run: dotnet test --project tests/NowPlaying.Tests/NowPlaying.Tests.csproj -c Release
@@ -30,22 +35,32 @@ jobs:
   build:
     needs: test
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
+
+      - name: Show .NET SDK version
+        run: dotnet --version
 
       - name: Publish single-file app
         run: dotnet publish NowPlaying.csproj -c Release
 
+      - name: Build installer
+        run: dotnet build NowPlaying.csproj -c Release -t:BuildInstaller
+
       - name: Upload app artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NowPlaying-win-x64
           path: dist/NowPlaying.exe
+          if-no-files-found: error
+          overwrite: true

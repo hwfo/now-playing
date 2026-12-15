@@ -1,0 +1,16 @@
+version: 2
+
+updates:
+  # Keep the SHA-pinned GitHub Actions in the workflows up to date.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # Update NuGet packages used by the app and test projects.
+  - package-ecosystem: "nuget"
+    directories:
+      - "/"
+      - "/tests/NowPlaying.Tests"
+    schedule:
+      interval: "weekly"

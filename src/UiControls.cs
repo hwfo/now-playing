@@ -3,10 +3,100 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace NowPlaying
 {
+    // Base for the owner-drawn controls whose paint metrics are authored at 96 DPI and
+    // multiplied by the display scale. SimulatedDpi is a test seam that paints the control for
+    // a simulated display DPI on any machine; zero (the default) uses DeviceDpi.
+    internal abstract class DpiAwareControl : Control
+    {
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        internal int SimulatedDpi { get; set; }
+
+        protected int PaintDpi
+        {
+            get { return SimulatedDpi > 0 ? SimulatedDpi : DeviceDpi; }
+        }
+
+        protected float PaintScale
+        {
+            get { return Theme.DpiScale(PaintDpi); }
+        }
+    }
+
+    // Shared behaviour for the card's clickable owner-drawn controls. They are real tab stops
+    // with a visible focus ring, a PushButton accessibility role, and Space/Enter activation
+    // (the mouse click path is unchanged). Activation runs on key down and is ignored for other
+    // keys and for disabled controls.
+    internal abstract class CardButton : DpiAwareControl
+    {
+        protected CardButton()
+        {
+            SetStyle(ControlStyles.Selectable, true);
+            TabStop = true;
+            AccessibleRole = AccessibleRole.PushButton;
+            AccessibleDefaultActionDescription = "Press";
+            Cursor = Cursors.Hand;
+        }
+
+        internal static bool IsActivationKey(Keys keyCode)
+        {
+            return keyCode == Keys.Space || keyCode == Keys.Enter;
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys keyCode = keyData & Keys.KeyCode;
+            if (keyCode == Keys.Space || keyCode == Keys.Enter) return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (Enabled && IsActivationKey(e.KeyCode))
+            {
+                e.Handled = true;
+                OnClick(EventArgs.Empty);
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            Invalidate();
+            base.OnGotFocus(e);
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            Invalidate();
+            base.OnLostFocus(e);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+            base.OnEnabledChanged(e);
+        }
+
+        // Drawn last so the cue stays visible on top of the hover fill, the accent play/pause
+        // circle and the circle-check.
+        protected void PaintFocusCue(Graphics g)
+        {
+            if (!Focused || !Enabled) return;
+            float scale = PaintScale;
+            var bounds = new RectangleF(0.75f * scale, 0.75f * scale,
+                Width - 1.5f * scale, Height - 1.5f * scale);
+            Theme.DrawRoundedBorder(g, bounds, 4f * scale, Theme.Text, Math.Max(1.5f, 1.5f * scale));
+        }
+    }
+
     internal sealed class TextBlock : Control
     {
         public TextBlock()
@@ -15,6 +105,9 @@ namespace NowPlaying
                      ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.UserPaint, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            AccessibleRole = AccessibleRole.StaticText;
             BackColor = Color.Transparent;
             ForeColor = Theme.Text;
             Font = Theme.BodyFont;
@@ -82,6 +175,8 @@ namespace NowPlaying
     {
         private Image _image;
         private string _imageKey;
+        private Font _fallbackFont;
+        private float _fallbackFontSize = -1f;
 
         public CoverView()
         {
@@ -89,6 +184,10 @@ namespace NowPlaying
                      ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.UserPaint, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            AccessibleRole = AccessibleRole.Graphic;
+            AccessibleName = "Album cover";
             BackColor = Color.Transparent;
         }
 
@@ -115,6 +214,7 @@ namespace NowPlaying
 
         public void ClearCover()
         {
+            if (_image == null && _imageKey == null) return;
             var old = _image;
             _image = null;
             _imageKey = null;
@@ -147,11 +247,17 @@ namespace NowPlaying
                 }
                 else
                 {
-                    using (var font = new Font("Segoe UI Symbol", Math.Max(22f, Width * 0.24f), FontStyle.Regular, GraphicsUnit.Point))
+                    float fontSize = Math.Max(22f, Width * 0.24f);
+                    if (_fallbackFont == null || Math.Abs(_fallbackFontSize - fontSize) > 0.01f)
+                    {
+                        if (_fallbackFont != null) _fallbackFont.Dispose();
+                        _fallbackFont = new Font("Segoe UI Symbol", fontSize, FontStyle.Regular, GraphicsUnit.Point);
+                        _fallbackFontSize = fontSize;
+                    }
                     using (var brush = new SolidBrush(Color.FromArgb(150, Theme.Accent)))
                     using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                     {
-                        e.Graphics.DrawString("\u266B", font, brush, bounds, format);
+                        e.Graphics.DrawString("\u266B", _fallbackFont, brush, bounds, format);
                     }
                 }
 
@@ -174,10 +280,18 @@ namespace NowPlaying
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && _image != null)
+            if (disposing)
             {
-                _image.Dispose();
-                _image = null;
+                if (_image != null)
+                {
+                    _image.Dispose();
+                    _image = null;
+                }
+                if (_fallbackFont != null)
+                {
+                    _fallbackFont.Dispose();
+                    _fallbackFont = null;
+                }
             }
             base.Dispose(disposing);
         }
@@ -193,6 +307,11 @@ namespace NowPlaying
                      ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.UserPaint, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            AccessibleName = "Playback progress";
+            AccessibleRole = AccessibleRole.ProgressBar;
+            AccessibleDescription = "Track playback progress";
             BackColor = Color.Transparent;
         }
 
@@ -222,9 +341,30 @@ namespace NowPlaying
                 }
             }
         }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ProgressLineAccessibleObject(this);
+        }
+
+        private sealed class ProgressLineAccessibleObject : ControlAccessibleObject
+        {
+            private readonly ProgressLine _owner;
+
+            public ProgressLineAccessibleObject(ProgressLine owner) : base(owner)
+            {
+                _owner = owner;
+            }
+
+            public override string Value
+            {
+                get { return ((int)Math.Round(_owner.Value * 100)).ToString(CultureInfo.InvariantCulture) + "%"; }
+                set { base.Value = value; }
+            }
+        }
     }
 
-    internal sealed class IconButton : Control
+    internal sealed class IconButton : CardButton
     {
         private bool _hover;
         private bool _accent;
@@ -239,8 +379,7 @@ namespace NowPlaying
             BackColor = Color.Transparent;
             ForeColor = Theme.Muted;
             RestColor = Theme.Muted;
-            Font = new Font("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
-            Cursor = Cursors.Hand;
+            Font = Theme.IconFont;
         }
 
         [Browsable(false)]
@@ -294,22 +433,24 @@ namespace NowPlaying
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            float scale = PaintScale;
             if (_hover)
             {
                 Theme.FillRounded(e.Graphics, new RectangleF(0, 0, Width, Height),
-                    Math.Max(4, Height / 4f), Color.FromArgb(45, 255, 255, 255));
+                    Math.Max(4f * scale, Height / 4f), Color.FromArgb(45, 255, 255, 255));
             }
 
             if (_circleCheck)
             {
                 // Match the visual size of the 17 pt heart and plus glyphs. The old 22 px badge
                 // made the playlist button look much heavier than the heart next to it.
-                float diameter = Math.Max(8f, Math.Min(Width, Height) - 7f);
+                float diameter = Math.Max(8f * scale, Math.Min(Width, Height) - 7f * scale);
                 var circle = new RectangleF((Width - diameter) / 2f, (Height - diameter) / 2f,
                     diameter, diameter);
                 Theme.DrawCircleCheck(e.Graphics, circle,
-                    Enabled ? Theme.Accent : Color.FromArgb(58, 58, 58),
-                    Enabled ? Color.FromArgb(8, 35, 18) : Color.FromArgb(24, 24, 24));
+                    Enabled ? Theme.Accent : Theme.DisabledBorder,
+                    Enabled ? Theme.OnAccent : Color.FromArgb(24, 24, 24));
+                PaintFocusCue(e.Graphics);
                 return;
             }
 
@@ -317,6 +458,7 @@ namespace NowPlaying
             TextRenderer.DrawText(e.Graphics, Text ?? string.Empty, Font, ClientRectangle, color,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            PaintFocusCue(e.Graphics);
         }
     }
 
@@ -375,21 +517,21 @@ namespace NowPlaying
             e.Graphics.Clear(BackColor);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-            float scale = DeviceDpi / 96f;
+            float scale = Theme.DpiScale(DeviceDpi);
             float size = Math.Max(14f, 16f * scale);
             var box = new RectangleF(1f, (Height - size) / 2f, size - 1f, size - 1f);
 
             Color border = !Enabled
-                ? Theme.Faint
+                ? Theme.DisabledBorder
                 : (_hover || Focused ? Theme.Accent : Color.FromArgb(105, 105, 105));
-            Color fill = Checked ? Theme.Accent : Theme.Surface;
+            Color fill = Checked ? (Enabled ? Theme.Accent : Theme.AccentDim) : Theme.Surface;
 
             Theme.FillRounded(e.Graphics, box, 3f * scale, fill);
             Theme.DrawRoundedBorder(e.Graphics, box, 3f * scale, border, 1f);
 
             if (Checked)
             {
-                using (var pen = new Pen(Color.FromArgb(8, 35, 18), 1.8f * scale))
+                using (var pen = new Pen(Theme.OnAccent, 1.8f * scale))
                 {
                     pen.StartCap = LineCap.Round;
                     pen.EndCap = LineCap.Round;
@@ -411,7 +553,7 @@ namespace NowPlaying
         }
     }
 
-    internal sealed class DarkSegmentedControl : Control
+    internal sealed class DarkSegmentedControl : DpiAwareControl
     {
         private string[] _options = Array.Empty<string>();
         private int _selectedIndex = -1;
@@ -545,7 +687,7 @@ namespace NowPlaying
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             if (_options.Length == 0) return;
 
-            float scale = DeviceDpi / 96f;
+            float scale = PaintScale;
             var bounds = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
             using (var path = Theme.RoundedRect(bounds, 4f * scale))
             {
@@ -560,9 +702,9 @@ namespace NowPlaying
                 for (int i = 0; i < _options.Length; i++)
                 {
                     bool selected = i == _selectedIndex;
-                    if (!selected && i != _hoverIndex) continue;
+                    if (!selected && (!Enabled || i != _hoverIndex)) continue;
                     using (var brush = new SolidBrush(selected
-                               ? Theme.Accent
+                               ? (Enabled ? Theme.Accent : Theme.AccentDim)
                                : Color.FromArgb(48, 48, 48)))
                     {
                         e.Graphics.FillRectangle(brush, i * segmentWidth, 0, segmentWidth, Height);
@@ -579,8 +721,11 @@ namespace NowPlaying
             {
                 bool selected = i == _selectedIndex;
                 var textBounds = new Rectangle((int)(i * width), 0, (int)width, Height);
+                Color textColor = !Enabled
+                    ? (selected ? Theme.OnAccent : Theme.Faint)
+                    : (selected ? Theme.OnAccent : Theme.Text);
                 TextRenderer.DrawText(e.Graphics, _options[i], Font, textBounds,
-                    !Enabled ? Theme.Faint : (selected ? Color.FromArgb(8, 35, 18) : Theme.Text),
+                    textColor,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
@@ -601,7 +746,7 @@ namespace NowPlaying
         Next
     }
 
-    internal sealed class TransportButton : Control
+    internal sealed class TransportButton : CardButton
     {
         private bool _hover;
         private bool _pressed;
@@ -614,8 +759,6 @@ namespace NowPlaying
                      ControlStyles.UserPaint, true);
             BackColor = Color.Transparent;
             Size = new Size(30, 30);
-            TabStop = false;
-            Cursor = Cursors.Hand;
         }
 
         [Browsable(false)]
@@ -666,22 +809,16 @@ namespace NowPlaying
             base.OnMouseUp(e);
         }
 
-        protected override void OnEnabledChanged(EventArgs e)
-        {
-            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
-            Invalidate();
-            base.OnEnabledChanged(e);
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            float scale = PaintScale;
             float cx = Width / 2f;
             float cy = Height / 2f;
 
             if (Action == TransportAction.PlayPause)
             {
-                float radius = Math.Min(Width, Height) / 2f - 1f;
+                float radius = Math.Min(Width, Height) / 2f - scale;
                 Color fill;
                 if (!Enabled)
                 {
@@ -702,20 +839,21 @@ namespace NowPlaying
                 {
                     if (IsPlaying)
                     {
-                        e.Graphics.FillRectangle(brush, cx - 5.5f, cy - 7f, 4f, 14f);
-                        e.Graphics.FillRectangle(brush, cx + 1.5f, cy - 7f, 4f, 14f);
+                        e.Graphics.FillRectangle(brush, cx - 5.5f * scale, cy - 7f * scale, 4f * scale, 14f * scale);
+                        e.Graphics.FillRectangle(brush, cx + 1.5f * scale, cy - 7f * scale, 4f * scale, 14f * scale);
                     }
                     else
                     {
                         var points = new[]
                         {
-                            new PointF(cx - 4.5f, cy - 8f),
-                            new PointF(cx - 4.5f, cy + 8f),
-                            new PointF(cx + 8f, cy)
+                            new PointF(cx - 4.5f * scale, cy - 8f * scale),
+                            new PointF(cx - 4.5f * scale, cy + 8f * scale),
+                            new PointF(cx + 8f * scale, cy)
                         };
                         e.Graphics.FillPolygon(brush, points, FillMode.Winding);
                     }
                 }
+                PaintFocusCue(e.Graphics);
                 return;
             }
 
@@ -723,7 +861,7 @@ namespace NowPlaying
             {
                 using (var brush = new SolidBrush(Color.FromArgb(32, 255, 255, 255)))
                 {
-                    e.Graphics.FillEllipse(brush, cx - 14f, cy - 14f, 28f, 28f);
+                    e.Graphics.FillEllipse(brush, cx - 14f * scale, cy - 14f * scale, 28f * scale, 28f * scale);
                 }
             }
 
@@ -735,27 +873,28 @@ namespace NowPlaying
             {
                 if (Action == TransportAction.Previous)
                 {
-                    e.Graphics.FillRectangle(brush, cx - 8f, cy - 7f, 2.5f, 14f);
+                    e.Graphics.FillRectangle(brush, cx - 8f * scale, cy - 7f * scale, 2.5f * scale, 14f * scale);
                     var points = new[]
                     {
-                        new PointF(cx + 7f, cy - 7f),
-                        new PointF(cx + 7f, cy + 7f),
-                        new PointF(cx - 4.5f, cy)
+                        new PointF(cx + 7f * scale, cy - 7f * scale),
+                        new PointF(cx + 7f * scale, cy + 7f * scale),
+                        new PointF(cx - 4.5f * scale, cy)
                     };
                     e.Graphics.FillPolygon(brush, points, FillMode.Winding);
                 }
                 else
                 {
-                    e.Graphics.FillRectangle(brush, cx + 5.5f, cy - 7f, 2.5f, 14f);
+                    e.Graphics.FillRectangle(brush, cx + 5.5f * scale, cy - 7f * scale, 2.5f * scale, 14f * scale);
                     var points = new[]
                     {
-                        new PointF(cx - 7f, cy - 7f),
-                        new PointF(cx - 7f, cy + 7f),
-                        new PointF(cx + 4.5f, cy)
+                        new PointF(cx - 7f * scale, cy - 7f * scale),
+                        new PointF(cx - 7f * scale, cy + 7f * scale),
+                        new PointF(cx + 4.5f * scale, cy)
                     };
                     e.Graphics.FillPolygon(brush, points, FillMode.Winding);
                 }
             }
+            PaintFocusCue(e.Graphics);
         }
     }
 

@@ -25,6 +25,8 @@ namespace NowPlaying.Tests
             Assert.NotNull(info);
             Assert.True(info.HasSession);
             Assert.Equal("api", info.Source);
+            Assert.Equal(PlaybackItemKind.Track, info.ItemKind);
+            Assert.True(info.IsTrack);
             Assert.Equal("Praise The Lord (Da Shine) (feat. Skepta)", info.Title);
             Assert.Equal("A$AP Rocky, Skepta", info.Artist);
             Assert.Equal("TESTING", info.Album);
@@ -120,6 +122,10 @@ namespace NowPlaying.Tests
             TrackInfo info = SpotifyClient.ParseNowPlaying(json);
 
             Assert.True(info.HasSession);
+            Assert.Equal(PlaybackItemKind.Episode, info.ItemKind);
+            Assert.False(info.IsTrack);
+            Assert.False(info.SupportsLibraryActions);
+            Assert.Equal(string.Empty, info.SpotifyId);
             Assert.Equal("Episode 12", info.Title);
             Assert.Equal("Podcast Publisher", info.Artist);
             Assert.Equal("A Podcast", info.Album);
@@ -137,6 +143,9 @@ namespace NowPlaying.Tests
             TrackInfo info = SpotifyClient.ParseNowPlaying(json);
 
             Assert.True(info.HasSession);
+            Assert.Equal(PlaybackItemKind.Advertisement, info.ItemKind);
+            Assert.False(info.IsTrack);
+            Assert.False(info.SupportsLibraryActions);
             Assert.Equal("Advertisement", info.Title);
             Assert.Equal("Spotify", info.Artist);
             Assert.Equal(string.Empty, info.Album);
@@ -157,8 +166,101 @@ namespace NowPlaying.Tests
 
             TrackInfo info = SpotifyClient.ParseNowPlaying(json);
 
+            Assert.Equal(PlaybackItemKind.Track, info.ItemKind);
+            Assert.True(info.IsTrack);
+            Assert.True(info.SupportsLibraryActions);
             Assert.Equal("4uLU6hMCjMI75M1A2tKUQC", info.SpotifyId);
             Assert.Equal(200000, info.DurationMs);
+        }
+
+        [Fact]
+        public void ParseNowPlaying_ClassifiesApiTrackWithoutIdAsNonActionable()
+        {
+            const string json =
+                "{\"is_playing\":true,\"item\":{\"type\":\"track\",\"name\":\"Song\"," +
+                "\"duration_ms\":1000,\"artists\":[{\"name\":\"Artist\"}],\"album\":{\"name\":\"Album\"}}}";
+
+            TrackInfo info = SpotifyClient.ParseNowPlaying(json);
+
+            Assert.Equal(PlaybackItemKind.Track, info.ItemKind);
+            Assert.True(info.HasSession);
+            Assert.False(info.SupportsLibraryActions);
+        }
+
+        [Fact]
+        public void ParseNowPlaying_ClassifiesApiLocalFileAsNonActionable()
+        {
+            const string json =
+                "{\"is_playing\":true,\"item\":{\"id\":\"file-id\",\"type\":\"track\",\"is_local\":true," +
+                "\"name\":\"Local Song\",\"duration_ms\":1000," +
+                "\"artists\":[{\"name\":\"Artist\"}],\"album\":{\"name\":\"Album\"}}}";
+
+            TrackInfo info = SpotifyClient.ParseNowPlaying(json);
+
+            Assert.Equal(PlaybackItemKind.LocalFile, info.ItemKind);
+            Assert.True(info.HasSession);
+            Assert.False(info.IsTrack);
+            Assert.False(info.SupportsLibraryActions);
+            Assert.Equal(string.Empty, info.SpotifyId);
+            Assert.Equal("Local Song", info.Title);
+        }
+
+        [Fact]
+        public void ParseNowPlaying_ClassifiesEpisodeFromTypeAsNonActionable()
+        {
+            const string json =
+                "{\"is_playing\":true,\"currently_playing_type\":\"episode\",\"item\":{" +
+                "\"id\":\"episode-id\",\"type\":\"episode\",\"name\":\"Episode 12\",\"duration_ms\":120000," +
+                "\"show\":{\"name\":\"A Podcast\",\"publisher\":\"Podcast Publisher\"," +
+                "\"images\":[{\"url\":\"https://i.scdn.co/image/show\",\"width\":300}]}}}";
+
+            TrackInfo info = SpotifyClient.ParseNowPlaying(json);
+
+            Assert.Equal(PlaybackItemKind.Episode, info.ItemKind);
+            Assert.True(info.HasSession);
+            Assert.False(info.IsTrack);
+            Assert.False(info.SupportsLibraryActions);
+            Assert.Equal(string.Empty, info.SpotifyId);
+            Assert.Equal("Episode 12", info.Title);
+            Assert.Equal("Podcast Publisher", info.Artist);
+            Assert.Equal("A Podcast", info.Album);
+            Assert.Equal("https://i.scdn.co/image/show", info.CoverUrl);
+        }
+
+        [Fact]
+        public void ParseNowPlaying_ClassifiesUnknownTypeAsNonActionable()
+        {
+            const string json =
+                "{\"is_playing\":true,\"item\":{\"id\":\"item-id\",\"type\":\"unknown\"," +
+                "\"name\":\"Something\",\"duration_ms\":1000}}";
+
+            TrackInfo info = SpotifyClient.ParseNowPlaying(json);
+
+            Assert.Equal(PlaybackItemKind.Unknown, info.ItemKind);
+            Assert.True(info.HasSession);
+            Assert.False(info.IsTrack);
+            Assert.False(info.SupportsLibraryActions);
+            Assert.Equal(string.Empty, info.SpotifyId);
+        }
+
+        [Fact]
+        public void LocalSessionTrack_DefaultsToAnActionableTrack()
+        {
+            var info = new TrackInfo { HasSession = true, Source = "local", Title = "Song", Artist = "Artist" };
+
+            Assert.Equal(PlaybackItemKind.Track, info.ItemKind);
+            Assert.True(info.IsTrack);
+            Assert.True(info.SupportsLibraryActions);
+        }
+
+        [Fact]
+        public void Empty_HasNoItemKindOrLibraryCapability()
+        {
+            TrackInfo info = TrackInfo.Empty();
+
+            Assert.Equal(PlaybackItemKind.None, info.ItemKind);
+            Assert.False(info.IsTrack);
+            Assert.False(info.SupportsLibraryActions);
         }
 
         [Theory]

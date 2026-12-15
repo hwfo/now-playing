@@ -11,8 +11,11 @@ namespace NowPlaying
     {
         private GlobalSystemMediaTransportControlsSessionManager _manager;
         private GlobalSystemMediaTransportControlsSession _subscribedSession;
-        private string _cachedCoverKey;
-        private byte[] _cachedCover;
+        private readonly ThumbnailCacheState _thumbnailCache = new ThumbnailCacheState();
+        // Warnings below run on every poll while the media session is unhealthy; the throttle
+        // keeps the first occurrence of each distinct failure and logs it again at most once per
+        // interval, and a successful read resets that warning category.
+        private readonly LogThrottle _readWarnings = new LogThrottle();
 
         public event EventHandler Changed;
 
@@ -33,14 +36,17 @@ namespace NowPlaying
                 EnsureSessionSubscription(session);
                 if (session == null)
                 {
+                    _readWarnings.ResetCategory("session");
                     return TrackInfo.Empty();
                 }
 
                 var properties = await session.TryGetMediaPropertiesAsync();
                 if (properties == null)
                 {
+                    _readWarnings.ResetCategory("session");
                     return TrackInfo.Empty();
                 }
+                _readWarnings.ResetCategory("session");
 
                 var info = new TrackInfo
                 {
@@ -67,10 +73,12 @@ namespace NowPlaying
                         info.CanSkipNext = playback.Controls.IsNextEnabled;
                         info.CanSkipPrevious = playback.Controls.IsPreviousEnabled;
                     }
+                    _readWarnings.ResetCategory("playback-status");
                 }
                 catch (Exception ex)
                 {
-                    Log.Warning(ex, "Could not read playback status");
+                    _readWarnings.LogOnce(LogThrottle.FailureKey("playback-status", ex),
+                        () => Log.Warning(ex, "Could not read playback status"));
                 }
 
                 try
@@ -86,36 +94,40 @@ namespace NowPlaying
                             info.Progress = Math.Max(0, Math.Min(1, position / duration));
                         }
                     }
+                    _readWarnings.ResetCategory("timeline");
                 }
                 catch (Exception ex)
                 {
-                    Log.Warning(ex, "Could not read playback timeline");
+                    _readWarnings.LogOnce(LogThrottle.FailureKey("timeline", ex),
+                        () => Log.Warning(ex, "Could not read playback timeline"));
                 }
 
                 string key = info.Key;
-                if (key != _cachedCoverKey)
+                byte[] cover;
+                if (_thumbnailCache.ShouldReadThumbnail(key, properties.Thumbnail != null, DateTime.UtcNow, out cover))
                 {
-                    _cachedCoverKey = key;
-                    _cachedCover = null;
-                    if (properties.Thumbnail != null)
+                    try
                     {
-                        try
-                        {
-                            _cachedCover = await ReadThumbnailAsync(properties.Thumbnail);
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Warning(ex, "Could not read the album cover");
-                        }
+                        byte[] bytes = await ReadThumbnailAsync(properties.Thumbnail);
+                        cover = _thumbnailCache.CompleteRead(key, bytes, DateTime.UtcNow);
+                        _readWarnings.ResetCategory("cover");
+                    }
+                    catch (Exception ex)
+                    {
+                        _readWarnings.LogOnce(LogThrottle.FailureKey("cover", ex),
+                            () => Log.Warning(ex, "Could not read the album cover"));
+                        _thumbnailCache.RecordFailure(key, DateTime.UtcNow);
+                        cover = null;
                     }
                 }
 
-                if (_cachedCover != null) info.CoverBytes = _cachedCover;
+                if (cover != null) info.CoverBytes = cover;
                 return info;
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not read the Windows media session");
+                _readWarnings.LogOnce(LogThrottle.FailureKey("session", ex),
+                    () => Log.Warning(ex, "Could not read the Windows media session"));
                 return TrackInfo.Empty();
             }
         }
@@ -284,14 +296,35 @@ namespace NowPlaying
             return fallback;
         }
 
+        private const int MaxThumbnailBytes = 8 * 1024 * 1024;
+
         private static async Task<byte[]> ReadThumbnailAsync(
             Windows.Storage.Streams.IRandomAccessStreamReference reference)
         {
             using (var randomAccessStream = await reference.OpenReadAsync())
             using (var stream = randomAccessStream.AsStreamForRead())
+            {
+                return await ReadThumbnailBytesAsync(stream, MaxThumbnailBytes);
+            }
+        }
+
+        // Kept apart from the WinRT stream so the copy and its size cap can be unit-tested.
+        internal static async Task<byte[]> ReadThumbnailBytesAsync(Stream source, int maxBytes)
+        {
             using (var memory = new MemoryStream())
             {
-                await stream.CopyToAsync(memory);
+                var buffer = new byte[16 * 1024];
+                int read;
+                while ((read = await source.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (memory.Length + read > maxBytes)
+                    {
+                        throw new InvalidDataException("The album cover is larger than " + maxBytes + " bytes");
+                    }
+
+                    memory.Write(buffer, 0, read);
+                }
+
                 return memory.ToArray();
             }
         }
@@ -300,6 +333,85 @@ namespace NowPlaying
         {
             if (string.IsNullOrEmpty(value)) return string.Empty;
             return value.Replace("\r", " ").Replace("\n", " ").Trim();
+        }
+    }
+
+    /// <summary>
+    /// Decides when the reader may read a media-session thumbnail and remembers the cover bytes.
+    /// A key is only cached after non-empty bytes were read; failed or empty reads are retried
+    /// after a bounded exponential backoff instead of suppressing reads for the rest of the
+    /// track. Time is passed in by the caller so the schedule is deterministic in tests.
+    /// </summary>
+    internal sealed class ThumbnailCacheState
+    {
+        private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromSeconds(2);
+        private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
+        private const int MaxTrackedFailures = 30;
+
+        private string _key;
+        private byte[] _cover;
+        private int _failedReads;
+        private DateTime _retryAfterUtc;
+
+        /// <summary>
+        /// Records the current track key and returns whether the thumbnail should be read now.
+        /// <paramref name="cover"/> receives the cached cover for this key, or null when there is none.
+        /// </summary>
+        internal bool ShouldReadThumbnail(string key, bool thumbnailAvailable, DateTime nowUtc, out byte[] cover)
+        {
+            if (!string.Equals(key, _key, StringComparison.Ordinal))
+            {
+                _key = key;
+                _cover = null;
+                _failedReads = 0;
+                _retryAfterUtc = DateTime.MinValue;
+            }
+
+            cover = _cover;
+            if (_cover != null) return false;
+            if (!thumbnailAvailable) return false;
+            if (_failedReads == 0) return true;
+            return nowUtc >= _retryAfterUtc;
+        }
+
+        /// <summary>
+        /// Records the result of a read started for <paramref name="key"/>. Null or empty bytes
+        /// (for example an empty stream) count as a failed attempt and are retried after the
+        /// backoff; non-empty bytes are cached until the track key changes.
+        /// </summary>
+        internal byte[] CompleteRead(string key, byte[] bytes, DateTime nowUtc)
+        {
+            if (!string.Equals(key, _key, StringComparison.Ordinal)) return null;
+
+            if (bytes == null || bytes.Length == 0)
+            {
+                RecordFailure(key, nowUtc);
+                return null;
+            }
+
+            _cover = bytes;
+            _failedReads = 0;
+            _retryAfterUtc = DateTime.MinValue;
+            return _cover;
+        }
+
+        /// <summary>
+        /// Records a read that threw for <paramref name="key"/> so the next attempt waits for the
+        /// current backoff. Failures for an older key are ignored.
+        /// </summary>
+        internal void RecordFailure(string key, DateTime nowUtc)
+        {
+            if (!string.Equals(key, _key, StringComparison.Ordinal)) return;
+
+            _failedReads = Math.Min(_failedReads + 1, MaxTrackedFailures);
+            _retryAfterUtc = nowUtc + RetryDelay(_failedReads);
+        }
+
+        private TimeSpan RetryDelay(int failedReads)
+        {
+            double delayMs = InitialRetryDelay.TotalMilliseconds * Math.Pow(2, failedReads - 1);
+            if (delayMs >= MaxRetryDelay.TotalMilliseconds) return MaxRetryDelay;
+            return TimeSpan.FromMilliseconds(delayMs);
         }
     }
 }

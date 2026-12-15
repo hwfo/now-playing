@@ -11,6 +11,7 @@ namespace NowPlaying
     internal sealed class NowPlayingForm : Form
     {
         private readonly AppConfig _config;
+        private readonly int _simulatedDpi;
         private readonly CoverView _cover;
         private readonly TextBlock _title;
         private readonly TextBlock _artist;
@@ -24,6 +25,7 @@ namespace NowPlaying
         private readonly IconButton _playlistButton;
         private readonly ContextMenuStrip _playlistMenu;
         private readonly ToolTip _toolTip;
+        private readonly Dictionary<Control, string> _toolTipText = new Dictionary<Control, string>();
         private readonly Timer _progressTimer;
         private TrackInfo _info;
         private string _coverKey;
@@ -36,23 +38,41 @@ namespace NowPlaying
         private bool _canLike;
         private bool _canManagePlaylists;
         private bool? _likeState;
-        private HashSet<string> _playlistIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, PlaylistMembershipState> _playlistStates =
+            new Dictionary<string, PlaylistMembershipState>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _playlistMenuBaseText =
+            new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _likeBusy;
         private bool _suppressHide;
         private bool _menuOpen;
         private bool _positioning;
         private bool _userMoved;
         private DateTime _deactivatedHideUtc = DateTime.MinValue;
+        // Topmost loss and foreground failures can repeat on every tray tick/activation; keep the
+        // first occurrence of each state and log it again at most once per throttle interval.
+        private readonly LogThrottle _topMostRestoreWarnings = new LogThrottle();
+        private readonly LogThrottle _foregroundWarnings = new LogThrottle();
 
         // How long after a deactivation hide a tray click still counts as the click that caused
         // it. The click event follows the deactivation by a few milliseconds.
         private const int DeactivationHideWindowMs = 300;
 
-        public NowPlayingForm(AppConfig config)
+        public NowPlayingForm(AppConfig config) : this(config, 0)
+        {
+        }
+
+        // simulatedDpi is a test seam: zero lays the card out for the real display, while a
+        // value such as 144 or 192 lays it out for that simulated display DPI. Layout stays
+        // suspended until the children exist so WinForms scales the form and every child
+        // together; assigning AutoScaleDimensions before the children were added grew the form
+        // but left the children at their unscaled 96-DPI coordinates.
+        internal NowPlayingForm(AppConfig config, int simulatedDpi)
         {
             _config = config;
             _pinned = config.PinWindow;
+            _simulatedDpi = simulatedDpi;
 
+            SuspendLayout();
             Text = "Now Playing";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -60,11 +80,10 @@ namespace NowPlaying
             MaximizeBox = false;
             StartPosition = FormStartPosition.Manual;
             ClientSize = new Size(408, 164);
-            MinimumSize = new Size(300, 140);
             BackColor = Theme.Background;
             DoubleBuffered = true;
             AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleDimensions = Theme.AutoScaleDimensionsFor(simulatedDpi, CurrentAutoScaleDimensions);
             TopMost = _pinned;
             KeyPreview = true;
 
@@ -130,7 +149,8 @@ namespace NowPlaying
             {
                 Location = new Point(162, 116),
                 Size = new Size(30, 30),
-                Action = TransportAction.Previous
+                Action = TransportAction.Previous,
+                AccessibleName = "Previous track"
             };
             _previousButton.Click += delegate { Raise(PreviousRequested); };
 
@@ -138,7 +158,8 @@ namespace NowPlaying
             {
                 Location = new Point(198, 116),
                 Size = new Size(30, 30),
-                Action = TransportAction.PlayPause
+                Action = TransportAction.PlayPause,
+                AccessibleName = "Play"
             };
             _playPauseButton.Click += delegate { Raise(PlayPauseRequested); };
 
@@ -146,7 +167,8 @@ namespace NowPlaying
             {
                 Location = new Point(234, 116),
                 Size = new Size(30, 30),
-                Action = TransportAction.Next
+                Action = TransportAction.Next,
+                AccessibleName = "Next track"
             };
             _nextButton.Click += delegate { Raise(NextRequested); };
 
@@ -158,7 +180,7 @@ namespace NowPlaying
                 Location = new Point(376, 55),
                 Size = new Size(24, 24),
                 Text = "\u2661",
-                Font = new Font("Segoe UI Symbol", 17f, FontStyle.Regular, GraphicsUnit.Point),
+                Font = Theme.SymbolFont,
                 Enabled = false,
                 ForeColor = Theme.Text,
                 RestColor = Theme.Text,
@@ -171,13 +193,20 @@ namespace NowPlaying
                 Location = new Point(376, 85),
                 Size = new Size(24, 24),
                 Text = "+",
-                Font = new Font("Segoe UI Symbol", 17f, FontStyle.Regular, GraphicsUnit.Point),
+                Font = Theme.SymbolFont,
                 Enabled = false,
                 ForeColor = Theme.Text,
                 RestColor = Theme.Text,
                 AccessibleName = "Add to a playlist"
             };
             _playlistButton.Click += delegate { Raise(PlaylistsRequested); };
+
+            // Logical keyboard order: transports, then the heart, then the playlist plus.
+            _previousButton.TabIndex = 0;
+            _playPauseButton.TabIndex = 1;
+            _nextButton.TabIndex = 2;
+            _likeButton.TabIndex = 3;
+            _playlistButton.TabIndex = 4;
 
             _playlistMenu = new ContextMenuStrip
             {
@@ -201,14 +230,16 @@ namespace NowPlaying
             Controls.Add(_nextButton);
             Controls.Add(_likeButton);
             Controls.Add(_playlistButton);
+            ResumeLayout(false);
+            PositionProgressLine();
 
             _toolTip = new ToolTip();
-            _toolTip.SetToolTip(_previousButton, "Previous track");
-            _toolTip.SetToolTip(_playPauseButton, "Play / pause");
-            _toolTip.SetToolTip(_nextButton, "Next track");
-            _toolTip.SetToolTip(_cover, "Album cover");
-            _toolTip.SetToolTip(_likeButton, "Add to Liked Songs");
-            _toolTip.SetToolTip(_playlistButton, "Add to a playlist");
+            SetToolTip(_previousButton, "Previous track");
+            SetToolTip(_playPauseButton, "Play / pause");
+            SetToolTip(_nextButton, "Next track");
+            SetToolTip(_cover, "Album cover");
+            SetToolTip(_likeButton, "Add to Liked Songs");
+            SetToolTip(_playlistButton, "Add to a playlist");
 
             AttachDrag(this);
 
@@ -229,7 +260,7 @@ namespace NowPlaying
         public event EventHandler LikeRequested;
         public event EventHandler PlaylistsRequested;
         public event EventHandler PlaylistsRefreshRequested;
-        public event EventHandler<PlaylistInfo> PlaylistChosen;
+        public event EventHandler<PlaylistChoice> PlaylistChosen;
         public event EventHandler VisibilityChanged;
 
         [System.ComponentModel.Browsable(false)]
@@ -239,13 +270,19 @@ namespace NowPlaying
             get { return _pinned; }
             set
             {
-                bool changed = _pinned != value;
+                bool wasPinned = _pinned;
+                bool changed = wasPinned != value;
                 _pinned = value;
                 TopMost = value;
                 if (value) EnsureTopMost();
                 if (!changed) return;
                 _config.PinWindow = value;
                 _config.Save();
+                if (ShouldHideOnUnpin(wasPinned, _pinned, Visible, Form.ActiveForm == this,
+                        _suppressHide, _menuOpen))
+                {
+                    ScheduleHideIfAllowed();
+                }
             }
         }
 
@@ -254,11 +291,21 @@ namespace NowPlaying
         public bool SuppressHide
         {
             get { return _suppressHide; }
-            set { _suppressHide = value; }
+            set
+            {
+                bool changed = _suppressHide != value;
+                _suppressHide = value;
+                if (changed && !value) ScheduleHideIfAllowed();
+            }
         }
+
+        // Test seam: counts real ToolTip.SetToolTip calls so a test can prove that an unchanged
+        // track does not reset the tooltips on every poll.
+        internal int ToolTipUpdateCount { get; private set; }
 
         public void ShowCard()
         {
+            if (!MayShowOrActivate(_suppressHide)) return;
             if (!Visible)
             {
                 if (_userMoved) RestorePosition();
@@ -289,15 +336,44 @@ namespace NowPlaying
         {
             TopMost = _pinned;
             EnsureTopMost();
+            if (!MayShowOrActivate(_suppressHide)) return;
             BringToFront();
             Activate();
 
-            // While the modal settings dialog is open it owns the foreground; the card must not
-            // pull focus away from it.
-            if (!_suppressHide && !NativeMethods.ActivateForeground(Handle))
+            if (NativeMethods.ActivateForeground(Handle))
             {
-                Log.Information("The card could not take the foreground window");
+                _foregroundWarnings.Reset();
             }
+            else
+            {
+                _foregroundWarnings.LogOnce("foreground",
+                    () => Log.Information("The card could not take the foreground window"));
+            }
+        }
+
+        // While a modal dialog owns the foreground (SuppressHide), a show or activation request
+        // must not show, raise or focus the card. Topmost style maintenance stays independent.
+        internal static bool MayShowOrActivate(bool suppressHide)
+        {
+            return !suppressHide;
+        }
+
+        // The card hides itself when it loses the foreground, when the playlist menu closes, and
+        // when it is unpinned while visible and inactive. Every automatic hide runs these checks,
+        // and the queued path re-checks them before hiding.
+        internal static bool ShouldAutoHide(bool pinned, bool visible, bool active, bool suppressHide,
+            bool menuOpen)
+        {
+            return visible && !pinned && !active && !suppressHide && !menuOpen;
+        }
+
+        // Unpinning from the tray menu leaves the card visible and inactive: no deactivation will
+        // follow, so the pin transition itself has to hide it. Unpinning an active or hidden card
+        // schedules nothing (an active card hides on its next deactivation).
+        internal static bool ShouldHideOnUnpin(bool wasPinned, bool nowPinned, bool visible, bool active,
+            bool suppressHide, bool menuOpen)
+        {
+            return wasPinned && !nowPinned && ShouldAutoHide(nowPinned, visible, active, suppressHide, menuOpen);
         }
 
         // Windows can drop the topmost window style, for example when the app is started by
@@ -305,9 +381,19 @@ namespace NowPlaying
         // still reads true, so the style has to be checked and re-applied directly instead.
         public void EnsureTopMost()
         {
-            if (!_pinned || !IsHandleCreated) return;
-            if (NativeMethods.HasTopMostStyle(Handle)) return;
-            Log.Information("The card lost its always-on-top window style; restoring it");
+            if (!_pinned || !IsHandleCreated)
+            {
+                _topMostRestoreWarnings.Reset();
+                return;
+            }
+            if (NativeMethods.HasTopMostStyle(Handle))
+            {
+                // The style is present: the loss state ended, so a new loss logs promptly.
+                _topMostRestoreWarnings.Reset();
+                return;
+            }
+            _topMostRestoreWarnings.LogOnce("lost-topmost",
+                () => Log.Information("The card lost its always-on-top window style; restoring it"));
             NativeMethods.ApplyTopMost(Handle);
         }
 
@@ -315,12 +401,20 @@ namespace NowPlaying
         private void MenuClosed()
         {
             _menuOpen = false;
-            if (IsDisposed || Disposing || _pinned || _suppressHide || Form.ActiveForm == this) return;
+            ScheduleHideIfAllowed();
+        }
+
+        // Queues a hide when the card should no longer stay open. The queued action re-checks
+        // every condition because activation, menu state or the pin can change before it runs.
+        private void ScheduleHideIfAllowed()
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            if (!ShouldAutoHide(_pinned, Visible, Form.ActiveForm == this, _suppressHide, _menuOpen)) return;
             try
             {
                 BeginInvoke(new Action(delegate
                 {
-                    if (!IsDisposed && !_pinned && !_suppressHide && Form.ActiveForm != this)
+                    if (ShouldAutoHide(_pinned, Visible, Form.ActiveForm == this, _suppressHide, _menuOpen))
                     {
                         HideCard();
                     }
@@ -362,56 +456,135 @@ namespace NowPlaying
             UpdateActionButtons();
         }
 
-        // The ids of the user's playlists that contain the current track. An empty or null list
-        // means "not known to be in a playlist"; the plus keeps its ordinary glyph. At least one
-        // id turns the plus into the green circle-check.
-        public void SetPlaylistMembership(IReadOnlyList<string> playlistIds)
+        // The membership state of every playlist for the current track. Menu name, check,
+        // enabled state and label come from this map; an entry that is absent is Unknown, never
+        // "not in playlist". A null or empty map means there is no known state/permission, so
+        // the plus keeps its ordinary glyph and no menu item claims to be known.
+        public void SetPlaylistMembership(IReadOnlyDictionary<string, PlaylistMembershipState> states)
         {
-            var next = new HashSet<string>(StringComparer.Ordinal);
-            if (playlistIds != null)
+            var next = new Dictionary<string, PlaylistMembershipState>(StringComparer.Ordinal);
+            if (states != null)
             {
-                foreach (string id in playlistIds)
+                foreach (KeyValuePair<string, PlaylistMembershipState> pair in states)
                 {
-                    if (!string.IsNullOrEmpty(id)) next.Add(id);
+                    if (!string.IsNullOrEmpty(pair.Key)) next[pair.Key] = pair.Value;
                 }
             }
 
-            if (_playlistIds.SetEquals(next)) return;
-            _playlistIds = next;
-            _playlistButton.CircleCheck = next.Count > 0;
-            _playlistButton.AccessibleName = next.Count > 0
-                ? "In " + next.Count + " of your playlists"
-                : "Add to a playlist";
-            UpdateActionButtons();
+            if (SameStates(next)) return;
+            _playlistStates.Clear();
+            foreach (KeyValuePair<string, PlaylistMembershipState> pair in next)
+            {
+                _playlistStates[pair.Key] = pair.Value;
+            }
+
+            UpdatePlaylistSummary();
             UpdatePlaylistMenuChecks();
+        }
+
+        private bool SameStates(Dictionary<string, PlaylistMembershipState> next)
+        {
+            if (next.Count != _playlistStates.Count) return false;
+            foreach (KeyValuePair<string, PlaylistMembershipState> pair in next)
+            {
+                PlaylistMembershipState current;
+                if (!_playlistStates.TryGetValue(pair.Key, out current) || current != pair.Value)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private PlaylistMembershipState PlaylistState(string playlistId)
+        {
+            if (string.IsNullOrEmpty(playlistId)) return PlaylistMembershipState.Unknown;
+            PlaylistMembershipState state;
+            return _playlistStates.TryGetValue(playlistId, out state)
+                ? state
+                : PlaylistMembershipState.Unknown;
+        }
+
+        private int CountPlaylists(PlaylistMembershipState state)
+        {
+            int count = 0;
+            foreach (PlaylistMembershipState value in _playlistStates.Values)
+            {
+                if (value == state) count++;
+            }
+            return count;
+        }
+
+        private static string PlaylistAccessibleName(int containing, int unknown)
+        {
+            if (containing > 0) return "In " + containing + " of your playlists";
+            if (unknown > 0) return "Checking your playlists";
+            return "Add to a playlist";
+        }
+
+        private void UpdatePlaylistSummary()
+        {
+            int containing = CountPlaylists(PlaylistMembershipState.KnownContains);
+            int unknown = CountPlaylists(PlaylistMembershipState.Unknown);
+            _playlistButton.CircleCheck = containing > 0;
+            _playlistButton.AccessibleName = PlaylistAccessibleName(containing, unknown);
+            UpdateActionButtons();
         }
 
         private void UpdateActionButtons()
         {
-            bool session = _info != null && _info.HasSession;
-            _likeButton.Enabled = session && _connected && _canLike && !_likeBusy;
-            _playlistButton.Enabled = session && _connected && _canManagePlaylists;
+            bool hasItem = _info != null && _info.HasSession;
+            bool supported = hasItem && _info.SupportsLibraryActions;
+            _likeButton.Enabled = supported && _connected && _canLike && !_likeBusy;
+            _playlistButton.Enabled = supported && _connected && _canManagePlaylists;
             _likeButton.Cursor = _likeButton.Enabled ? Cursors.Hand : Cursors.Default;
             _playlistButton.Cursor = _playlistButton.Enabled ? Cursors.Hand : Cursors.Default;
+            int containing = CountPlaylists(PlaylistMembershipState.KnownContains);
+            int unknown = CountPlaylists(PlaylistMembershipState.Unknown);
 
             string likeHint;
-            if (!_connected) likeHint = "Connect Spotify in Settings to like songs";
+            if (hasItem && !supported) likeHint = "Liked Songs is available for tracks only";
+            else if (!_connected) likeHint = "Connect Spotify in Settings to like songs";
             else if (!_canLike) likeHint = "Reconnect Spotify in Settings to like songs";
+            else if (!hasItem) likeHint = "No active track to like";
             else if (_likeState == true) likeHint = "Saved to Liked Songs \u2014 click to remove";
             else likeHint = "Add to Liked Songs";
-            _toolTip.SetToolTip(_likeButton, likeHint);
+            SetToolTip(_likeButton, likeHint);
 
             string playlistHint;
-            if (!_connected) playlistHint = "Connect Spotify in Settings to use playlists";
+            if (hasItem && !supported) playlistHint = "Playlists are available for tracks only";
+            else if (!_connected) playlistHint = "Connect Spotify in Settings to use playlists";
             else if (!_canManagePlaylists) playlistHint = "Reconnect Spotify in Settings to use playlists";
-            else if (_playlistIds.Count > 0)
+            else if (!hasItem) playlistHint = "No active track to add";
+            else
             {
-                playlistHint = "In " + _playlistIds.Count +
-                               (_playlistIds.Count == 1 ? " playlist" : " playlists") +
-                               " \u2014 click to see or add";
+                if (containing > 0)
+                {
+                    playlistHint = "In " + containing +
+                                   (containing == 1 ? " playlist" : " playlists") +
+                                   " \u2014 click to see or add";
+                }
+                else if (unknown > 0) playlistHint = "Checking your playlists\u2026";
+                else playlistHint = "Add to a playlist";
             }
-            else playlistHint = "Add to a playlist";
-            _toolTip.SetToolTip(_playlistButton, playlistHint);
+            SetToolTip(_playlistButton, playlistHint);
+
+            if (hasItem)
+            {
+                _playlistButton.CircleCheck = supported && containing > 0;
+            }
+            if (hasItem && !supported)
+            {
+                _likeButton.AccessibleName = "Liked Songs is available for tracks only";
+                _playlistButton.AccessibleName = "Playlists are available for tracks only";
+            }
+            else
+            {
+                _likeButton.AccessibleName = _likeState == true
+                    ? "Saved to Liked Songs"
+                    : "Add to Liked Songs";
+                _playlistButton.AccessibleName = PlaylistAccessibleName(containing, unknown);
+            }
         }
 
         public void ShowPlaylistMenu(IReadOnlyList<PlaylistInfo> playlists)
@@ -428,18 +601,47 @@ namespace NowPlaying
         // window, and so a background membership read can repaint the checks while it is open.
         internal void PopulatePlaylistMenu(IReadOnlyList<PlaylistInfo> playlists)
         {
-            _playlistMenu.Items.Clear();
+            // ToolStripItemCollection.Clear only detaches items without disposing them, and
+            // ToolStripItem.Dispose only marks an item disposed while it still has an owner, so
+            // dispose each old item while it is still in the collection.
+            while (_playlistMenu.Items.Count > 0)
+            {
+                _playlistMenu.Items[0].Dispose();
+            }
+            _playlistMenuBaseText.Clear();
             if (playlists != null && playlists.Count > 0)
             {
                 foreach (PlaylistInfo playlist in playlists)
                 {
+                    if (playlist == null || string.IsNullOrEmpty(playlist.Id)) continue;
                     PlaylistInfo chosen = playlist;
-                    var item = new ToolStripMenuItem(Theme.Truncate(playlist.Name, 48));
+                    string baseText = Theme.Truncate(playlist.Name, 48);
+                    _playlistMenuBaseText[playlist.Id] = baseText;
+                    var item = new ToolStripMenuItem(baseText);
                     item.Tag = playlist.Id;
-                    item.Checked = _playlistIds.Contains(playlist.Id);
                     item.CheckOnClick = false;
-                    item.Click += delegate { RaisePlaylistChosen(chosen); };
+                    // Capture the state shown when the item is pressed: a background scan may
+                    // change the check between press and click, and the action must follow what
+                    // the user clicked. Keyboard activation (no mouse press) uses the current
+                    // displayed state.
+                    bool mousePressed = false;
+                    PlaylistMembershipState pressedState = PlaylistMembershipState.Unknown;
+                    item.MouseDown += delegate
+                    {
+                        mousePressed = true;
+                        pressedState = PlaylistState(playlist.Id);
+                    };
+                    item.MouseLeave += delegate { mousePressed = false; };
+                    item.Click += delegate
+                    {
+                        PlaylistMembershipState clicked = mousePressed
+                            ? pressedState
+                            : PlaylistState(playlist.Id);
+                        mousePressed = false;
+                        RaisePlaylistChosen(chosen, clicked);
+                    };
                     _playlistMenu.Items.Add(item);
+                    ApplyPlaylistMenuItemState(item, playlist.Id);
                 }
             }
             else
@@ -468,18 +670,41 @@ namespace NowPlaying
             {
                 var item = entry as ToolStripMenuItem;
                 if (item == null || !(item.Tag is string playlistId)) continue;
-                bool contains = _playlistIds.Contains(playlistId);
-                if (item.Checked == contains) continue;
-                item.Checked = contains;
-                changed = true;
+                if (ApplyPlaylistMenuItemState(item, playlistId)) changed = true;
             }
             if (changed) _playlistMenu.Invalidate();
         }
 
-        private void RaisePlaylistChosen(PlaylistInfo playlist)
+        // Unknown entries are disabled and labelled "(checking...)" so they are never presented
+        // as "not in playlist" and cannot be clicked into a blind add; known entries carry their
+        // check or no-check according to the tri-state membership cache.
+        private bool ApplyPlaylistMenuItemState(ToolStripMenuItem item, string playlistId)
+        {
+            PlaylistMembershipState state = PlaylistState(playlistId);
+            string baseText;
+            if (!_playlistMenuBaseText.TryGetValue(playlistId, out baseText)) baseText = item.Text;
+            bool unknown = state == PlaylistMembershipState.Unknown;
+            bool contains = state == PlaylistMembershipState.KnownContains;
+            string text = unknown ? baseText + " (checking\u2026)" : baseText;
+            string accessible = unknown ? baseText + ", checking membership" : baseText;
+            string tooltip = unknown ? "Checking whether this playlist contains the track" : null;
+            bool changed = item.Checked != contains || item.Enabled != !unknown ||
+                           item.Text != text || item.AccessibleName != accessible ||
+                           item.ToolTipText != tooltip;
+            if (!changed) return false;
+
+            item.Checked = contains;
+            item.Enabled = !unknown;
+            item.Text = text;
+            item.AccessibleName = accessible;
+            item.ToolTipText = tooltip;
+            return true;
+        }
+
+        private void RaisePlaylistChosen(PlaylistInfo playlist, PlaylistMembershipState state)
         {
             var handler = PlaylistChosen;
-            if (handler != null) handler(this, playlist);
+            if (handler != null) handler(this, new PlaylistChoice(playlist, state));
         }
 
         public void HideCard()
@@ -500,6 +725,14 @@ namespace NowPlaying
         public void UpdateTrack(TrackInfo info)
         {
             _info = info ?? TrackInfo.Empty();
+            if (!_info.SupportsLibraryActions)
+            {
+                // Episodes, ads, API local files and other non-track items have no like or playlist
+                // state. Drop anything left from the previous item so the disabled buttons never
+                // show a stale heart or a green plus.
+                if (_likeState != null) SetLikeState(null);
+                if (_playlistStates.Count > 0) SetPlaylistMembership(null);
+            }
 
             string title;
             string artist;
@@ -548,12 +781,12 @@ namespace NowPlaying
             SetText(_album, album);
             SetText(_status, status);
             _status.ForeColor = apiProblem
-                ? Color.FromArgb(230, 190, 90)
+                ? Theme.Warning
                 : (!_info.HasSession
                     ? Theme.Faint
-                    : (_info.IsPlaying ? Color.FromArgb(176, Theme.Accent) : Theme.Faint));
+                    : (_info.IsPlaying ? Theme.StatusPlaying : Theme.Faint));
             string sourceLabel = _info.Source == "api" ? "Spotify Web API" : "Windows media session";
-            _toolTip.SetToolTip(_status, !_info.HasSession
+            SetToolTip(_status, !_info.HasSession
                 ? (apiProblem
                     ? "Spotify is temporarily unavailable. Showing the local desktop session when possible."
                     : "No active playback (" + sourceLabel + ")")
@@ -567,6 +800,7 @@ namespace NowPlaying
             _playPauseButton.Enabled = _info.HasSession && _info.CanTogglePlayPause;
             _nextButton.Enabled = _info.HasSession && _info.CanSkipNext;
             _playPauseButton.IsPlaying = _info.IsPlaying;
+            _playPauseButton.AccessibleName = _info.IsPlaying ? "Pause" : "Play";
 
             string key = _info.HasSession
                 ? (_info.Source ?? string.Empty) + "|" + _info.Key
@@ -593,14 +827,6 @@ namespace NowPlaying
             UpdateActionButtons();
         }
 
-        public void RefreshSettings()
-        {
-            _pinned = _config.PinWindow;
-            TopMost = _pinned;
-            EnsureTopMost();
-            SavePosition();
-        }
-
         public void SetOpacity(int percent)
         {
             _config.Opacity = Math.Max(0, Math.Min(100, percent));
@@ -612,6 +838,32 @@ namespace NowPlaying
             {
                 Log.Error(ex, "Could not apply window opacity");
             }
+        }
+
+        // Called after a display change. Hidden cards are positioned near the tray as before; a
+        // visible card keeps a user-chosen position that is still mostly on screen, and an
+        // off-screen visible card is brought back near the tray.
+        public void RevalidateDisplayBounds()
+        {
+            if (IsDisposed) return;
+            var bounds = new Rectangle(Left, Top, Width, Height);
+            if (ShouldRepositionForDisplayChange(Visible, bounds, SystemInformation.VirtualScreen))
+            {
+                PositionNearTray();
+            }
+        }
+
+        internal static bool ShouldRepositionForDisplayChange(bool visible, Rectangle bounds, Rectangle virtualScreen)
+        {
+            if (!visible) return true;
+            return !IsMostlyOnScreen(bounds, virtualScreen);
+        }
+
+        internal static bool IsMostlyOnScreen(Rectangle rectangle, Rectangle virtualScreen)
+        {
+            Rectangle visible = Rectangle.Intersect(virtualScreen, rectangle);
+            if (visible.Width <= 0 || visible.Height <= 0) return false;
+            return visible.Width * visible.Height >= rectangle.Width * rectangle.Height / 2;
         }
 
         public void RestorePosition()
@@ -632,9 +884,7 @@ namespace NowPlaying
 
         private static bool IsMostlyOnScreen(Rectangle rectangle)
         {
-            Rectangle visible = Rectangle.Intersect(SystemInformation.VirtualScreen, rectangle);
-            if (visible.Width <= 0 || visible.Height <= 0) return false;
-            return visible.Width * visible.Height >= rectangle.Width * rectangle.Height / 2;
+            return IsMostlyOnScreen(rectangle, SystemInformation.VirtualScreen);
         }
 
         public void PositionNearTray()
@@ -688,11 +938,20 @@ namespace NowPlaying
                 WindowState = FormWindowState.Normal;
                 Activate();
             }
-            if (_progress != null)
+            // Auto-scaling moves the form's bounds before it scales the children, so placing the
+            // progress line here while a scale is pending would make WinForms scale it a second
+            // time. The constructor and OnDpiChanged place it once the scale has finished.
+            if (!AutoScalePending)
             {
-                _progress.Location = new Point(0, Math.Max(0, ClientSize.Height - 3));
-                _progress.Size = new Size(ClientSize.Width, 3);
+                PositionProgressLine();
             }
+            ApplyRegion();
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            PositionProgressLine();
             ApplyRegion();
         }
 
@@ -721,7 +980,7 @@ namespace NowPlaying
             e.Graphics.Clear(Theme.Background);
 
             var bounds = new RectangleF(0.5f, 0.5f, ClientSize.Width - 1f, ClientSize.Height - 1f);
-            float radius = DeviceDpi > 120 ? 18f : 15f;
+            float radius = Theme.Scale(PaintDpi, 15f);
             using (var path = Theme.RoundedRect(bounds, radius))
             {
                 using (var brush = new LinearGradientBrush(bounds,
@@ -782,14 +1041,22 @@ namespace NowPlaying
         private void OnFormDeactivate(object sender, EventArgs e)
         {
             if (_pinned || _suppressHide || _menuOpen) return;
-
-            BeginInvoke(new Action(delegate
+            if (!Visible || IsDisposed || Disposing || !IsHandleCreated) return;
+            try
             {
-                if (_pinned || _suppressHide || _menuOpen) return;
-                if (!Visible || Form.ActiveForm == this) return;
-                _deactivatedHideUtc = DateTime.UtcNow;
-                HideCard();
-            }));
+                BeginInvoke(new Action(delegate
+                {
+                    if (!ShouldAutoHide(_pinned, Visible, Form.ActiveForm == this, _suppressHide, _menuOpen))
+                    {
+                        return;
+                    }
+                    _deactivatedHideUtc = DateTime.UtcNow;
+                    HideCard();
+                }));
+            }
+            catch
+            {
+            }
         }
 
         private void OnFormKeyDown(object sender, KeyEventArgs e)
@@ -805,7 +1072,7 @@ namespace NowPlaying
         {
             if (ClientSize.Width <= 1 || ClientSize.Height <= 1) return;
             using (var path = Theme.RoundedRect(new RectangleF(0, 0, ClientSize.Width, ClientSize.Height),
-                       DeviceDpi > 120 ? 18f : 15f))
+                       Theme.Scale(PaintDpi, 15f)))
             {
                 var old = Region;
                 Region = new Region(path);
@@ -813,9 +1080,29 @@ namespace NowPlaying
             }
         }
 
+        // WinForms scales the progress line with the rest of the card. Recomputing it from the
+        // current client size and display scale keeps its bottom edge flush and its thickness
+        // proportional at every scale.
+        private void PositionProgressLine()
+        {
+            if (_progress == null) return;
+            int thickness = Math.Max(1, Theme.ScaleInt(PaintDpi, 3f));
+            _progress.Location = new Point(0, Math.Max(0, ClientSize.Height - thickness));
+            _progress.Size = new Size(ClientSize.Width, thickness);
+        }
+
+        private bool AutoScalePending
+        {
+            get
+            {
+                SizeF factor = AutoScaleFactor;
+                return factor.Width != 1f || factor.Height != 1f;
+            }
+        }
+
         private void AttachDrag(Control control)
         {
-            if (!(control is IconButton) && !(control is TransportButton))
+            if (!(control is CardButton))
             {
                 control.MouseDown += DragMouseDown;
             }
@@ -824,6 +1111,13 @@ namespace NowPlaying
             {
                 AttachDrag(child);
             }
+        }
+
+        // Paint and the rounded-corner region follow the same scale as the layout (the card is
+        // 15 px corners at 96 DPI). The internal constructor can supply a simulated display DPI.
+        private int PaintDpi
+        {
+            get { return _simulatedDpi > 0 ? _simulatedDpi : DeviceDpi; }
         }
 
         private void DragMouseDown(object sender, MouseEventArgs e)
@@ -840,6 +1134,19 @@ namespace NowPlaying
             {
                 block.Text = text;
             }
+        }
+
+        private void SetToolTip(Control control, string text)
+        {
+            string current;
+            if (_toolTipText.TryGetValue(control, out current) &&
+                string.Equals(current, text ?? string.Empty, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _toolTipText[control] = text ?? string.Empty;
+            _toolTip.SetToolTip(control, text);
+            ToolTipUpdateCount++;
         }
 
         private void Raise(EventHandler handler)
