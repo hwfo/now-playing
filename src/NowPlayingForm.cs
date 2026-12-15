@@ -202,11 +202,6 @@ namespace NowPlaying
             _playlistButton.Click += delegate { Raise(PlaylistsRequested); };
 
             // Logical keyboard order: transports, then the heart, then the playlist plus.
-            _previousButton.TabIndex = 0;
-            _playPauseButton.TabIndex = 1;
-            _nextButton.TabIndex = 2;
-            _likeButton.TabIndex = 3;
-            _playlistButton.TabIndex = 4;
 
             _playlistMenu = new ContextMenuStrip
             {
@@ -1061,6 +1056,7 @@ namespace NowPlaying
 
         private void OnFormKeyDown(object sender, KeyEventArgs e)
         {
+            // Esc is the only card keyboard shortcut; the buttons themselves are mouse-only.
             if (e.KeyCode == Keys.Escape)
             {
                 HideCard();

@@ -388,15 +388,15 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void CardButtons_AreTabStopsWithPushButtonRoleAndSharedFont()
+        public void CardButtons_AreMouseOnlyWithPushButtonRoleAndSharedFont()
         {
             using (var icon = new IconButton { Text = "+" })
             using (var transport = new TransportButton { Action = TransportAction.Next })
             {
                 foreach (CardButton button in new CardButton[] { icon, transport })
                 {
-                    Assert.True(button.TabStop);
-                    Assert.True(button.CanSelect);
+                    Assert.False(button.TabStop);
+                    Assert.False(button.CanSelect);
                     Assert.Equal(AccessibleRole.PushButton, button.AccessibleRole);
                     Assert.Equal(AccessibleRole.PushButton, button.AccessibilityObject.Role);
                     Assert.Equal("Press", button.AccessibilityObject.DefaultAction);
@@ -409,54 +409,10 @@ namespace NowPlaying.Tests
         }
 
         [Theory]
-        [InlineData(Keys.Space, true)]
-        [InlineData(Keys.Enter, true)]
-        [InlineData(Keys.A, false)]
-        [InlineData(Keys.Escape, false)]
-        [InlineData(Keys.Tab, false)]
-        public void CardButton_ActivatesOnlyOnSpaceOrEnter(Keys key, bool expected)
-        {
-            Assert.Equal(expected, CardButton.IsActivationKey(key));
-        }
-
-        [Theory]
         [InlineData(Keys.Space)]
         [InlineData(Keys.Enter)]
-        public void IconButton_ActivatesFromTheKeyboard(Keys key)
-        {
-            using (var button = new IconButton { Text = "+" })
-            {
-                int clicks = 0;
-                button.Click += delegate { clicks++; };
-
-                KeyEventArgs args = RaiseKeyDown(button, key);
-
-                Assert.Equal(1, clicks);
-                Assert.True(args.Handled);
-                Assert.True(RaiseIsInputKey(button, key));
-            }
-        }
-
-        [Theory]
-        [InlineData(Keys.Space)]
-        [InlineData(Keys.Enter)]
-        public void TransportButton_ActivatesFromTheKeyboard(Keys key)
-        {
-            using (var button = new TransportButton { Action = TransportAction.Next })
-            {
-                int clicks = 0;
-                button.Click += delegate { clicks++; };
-
-                KeyEventArgs args = RaiseKeyDown(button, key);
-
-                Assert.Equal(1, clicks);
-                Assert.True(args.Handled);
-                Assert.True(RaiseIsInputKey(button, key));
-            }
-        }
-
-        [Fact]
-        public void CardButtons_IgnoreOtherKeysAndDisabledState()
+        [InlineData(Keys.A)]
+        public void CardButtons_DoNotActivateOrHandleKeyboardInput(Keys key)
         {
             using (var icon = new IconButton { Text = "+" })
             using (var transport = new TransportButton { Action = TransportAction.PlayPause })
@@ -466,20 +422,15 @@ namespace NowPlaying.Tests
                 icon.Click += delegate { iconClicks++; };
                 transport.Click += delegate { transportClicks++; };
 
-                KeyEventArgs other = RaiseKeyDown(icon, Keys.A);
-                Assert.Equal(0, iconClicks);
-                Assert.False(other.Handled);
-                Assert.False(RaiseIsInputKey(icon, Keys.A));
+                KeyEventArgs iconArgs = RaiseKeyDown(icon, key);
+                KeyEventArgs transportArgs = RaiseKeyDown(transport, key);
 
-                transport.Enabled = false;
-                KeyEventArgs disabledTransport = RaiseKeyDown(transport, Keys.Space);
+                Assert.Equal(0, iconClicks);
                 Assert.Equal(0, transportClicks);
-                Assert.False(disabledTransport.Handled);
-
-                icon.Enabled = false;
-                KeyEventArgs disabledIcon = RaiseKeyDown(icon, Keys.Enter);
-                Assert.Equal(0, iconClicks);
-                Assert.False(disabledIcon.Handled);
+                Assert.False(iconArgs.Handled);
+                Assert.False(transportArgs.Handled);
+                Assert.False(RaiseIsInputKey(icon, key));
+                Assert.False(RaiseIsInputKey(transport, key));
             }
         }
 
@@ -594,7 +545,7 @@ namespace NowPlaying.Tests
 
         private static KeyEventArgs RaiseKeyDown(Control control, Keys key)
         {
-            MethodInfo handler = typeof(CardButton).GetMethod("OnKeyDown",
+            MethodInfo handler = typeof(Control).GetMethod("OnKeyDown",
                 BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(handler);
             var args = new KeyEventArgs(key);
@@ -604,7 +555,7 @@ namespace NowPlaying.Tests
 
         private static bool RaiseIsInputKey(Control control, Keys key)
         {
-            MethodInfo handler = typeof(CardButton).GetMethod("IsInputKey",
+            MethodInfo handler = typeof(Control).GetMethod("IsInputKey",
                 BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(handler);
             return (bool)handler.Invoke(control, new object[] { key });

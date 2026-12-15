@@ -28,54 +28,19 @@ namespace NowPlaying
         }
     }
 
-    // Shared behaviour for the card's clickable owner-drawn controls. They are real tab stops
-    // with a visible focus ring, a PushButton accessibility role, and Space/Enter activation
-    // (the mouse click path is unchanged). Activation runs on key down and is ignored for other
-    // keys and for disabled controls.
+    // Shared behaviour for the card's clickable owner-drawn controls. The card is mouse-only:
+    // these controls are not selectable, are not tab stops, and have no keyboard activation or
+    // focus ring. Their mouse click path is unchanged; the PushButton accessibility role and
+    // names remain for screen readers.
     internal abstract class CardButton : DpiAwareControl
     {
         protected CardButton()
         {
-            SetStyle(ControlStyles.Selectable, true);
-            TabStop = true;
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
             AccessibleRole = AccessibleRole.PushButton;
             AccessibleDefaultActionDescription = "Press";
             Cursor = Cursors.Hand;
-        }
-
-        internal static bool IsActivationKey(Keys keyCode)
-        {
-            return keyCode == Keys.Space || keyCode == Keys.Enter;
-        }
-
-        protected override bool IsInputKey(Keys keyData)
-        {
-            Keys keyCode = keyData & Keys.KeyCode;
-            if (keyCode == Keys.Space || keyCode == Keys.Enter) return true;
-            return base.IsInputKey(keyData);
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            if (Enabled && IsActivationKey(e.KeyCode))
-            {
-                e.Handled = true;
-                OnClick(EventArgs.Empty);
-                return;
-            }
-            base.OnKeyDown(e);
-        }
-
-        protected override void OnGotFocus(EventArgs e)
-        {
-            Invalidate();
-            base.OnGotFocus(e);
-        }
-
-        protected override void OnLostFocus(EventArgs e)
-        {
-            Invalidate();
-            base.OnLostFocus(e);
         }
 
         protected override void OnEnabledChanged(EventArgs e)
@@ -83,17 +48,6 @@ namespace NowPlaying
             Cursor = Enabled ? Cursors.Hand : Cursors.Default;
             Invalidate();
             base.OnEnabledChanged(e);
-        }
-
-        // Drawn last so the cue stays visible on top of the hover fill, the accent play/pause
-        // circle and the circle-check.
-        protected void PaintFocusCue(Graphics g)
-        {
-            if (!Focused || !Enabled) return;
-            float scale = PaintScale;
-            var bounds = new RectangleF(0.75f * scale, 0.75f * scale,
-                Width - 1.5f * scale, Height - 1.5f * scale);
-            Theme.DrawRoundedBorder(g, bounds, 4f * scale, Theme.Text, Math.Max(1.5f, 1.5f * scale));
         }
     }
 
@@ -450,7 +404,6 @@ namespace NowPlaying
                 Theme.DrawCircleCheck(e.Graphics, circle,
                     Enabled ? Theme.Accent : Theme.DisabledBorder,
                     Enabled ? Theme.OnAccent : Color.FromArgb(24, 24, 24));
-                PaintFocusCue(e.Graphics);
                 return;
             }
 
@@ -458,7 +411,6 @@ namespace NowPlaying
             TextRenderer.DrawText(e.Graphics, Text ?? string.Empty, Font, ClientRectangle, color,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-            PaintFocusCue(e.Graphics);
         }
     }
 
@@ -853,7 +805,6 @@ namespace NowPlaying
                         e.Graphics.FillPolygon(brush, points, FillMode.Winding);
                     }
                 }
-                PaintFocusCue(e.Graphics);
                 return;
             }
 
@@ -894,7 +845,6 @@ namespace NowPlaying
                     e.Graphics.FillPolygon(brush, points, FillMode.Winding);
                 }
             }
-            PaintFocusCue(e.Graphics);
         }
     }
 
