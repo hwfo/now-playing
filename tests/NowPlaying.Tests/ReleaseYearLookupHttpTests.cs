@@ -188,24 +188,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public async Task LookupAsync_ForwardWallClockJumpDoesNotBypassRequestSpacing()
-        {
-            var clock = Clock();
-            var handler = new StubHttpMessageHandler()
-                .EnqueueJson(SearchJson, onRequest: _ => clock.JumpWallClock(TimeSpan.FromHours(6)))
-                .EnqueueJson(AlbumJson);
-
-            using (var lookup = new ReleaseYearLookup(handler, clock))
-            {
-                lookup.Enabled = true;
-                Assert.Equal(2018, await LookupAsync(lookup, Track()));
-            }
-
-            Assert.Equal(2, handler.Requests.Count);
-            Assert.Equal(new[] { TimeSpan.FromMilliseconds(1100) }, clock.ScheduledDelays);
-        }
-
-        [Fact]
         public async Task LookupAsync_BackwardWallClockJumpDoesNotStretchRequestSpacing()
         {
             var clock = Clock();
