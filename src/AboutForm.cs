@@ -31,8 +31,18 @@ namespace NowPlaying
 
         private readonly Image _icon;
 
-        public AboutForm()
+        public AboutForm() : this(0)
         {
+        }
+
+        // simulatedDpi is a test seam: zero lays the dialog out for the real display, while a
+        // value such as 144 or 192 lays it out for that simulated display DPI. Layout stays
+        // suspended until every control exists so WinForms scales the dialog and its children
+        // together; assigning AutoScaleDimensions before adding the controls scaled the form
+        // but left the controls at their unscaled 96-DPI coordinates.
+        internal AboutForm(int simulatedDpi)
+        {
+            SuspendLayout();
             Text = "About Now Playing";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -45,7 +55,7 @@ namespace NowPlaying
             TopMost = true;
             KeyPreview = true;
             AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleDimensions = Theme.AutoScaleDimensionsFor(simulatedDpi, CurrentAutoScaleDimensions);
 
             _icon = LoadApplicationImage();
 
@@ -101,6 +111,7 @@ namespace NowPlaying
             Controls.Add(footerSeparator);
             Controls.Add(copyright);
             Controls.Add(closeButton);
+            ResumeLayout(false);
 
             KeyDown += delegate(object sender, KeyEventArgs e)
             {

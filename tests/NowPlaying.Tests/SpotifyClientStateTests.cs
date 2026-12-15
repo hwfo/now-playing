@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Xunit;
 
 namespace NowPlaying.Tests
@@ -105,6 +106,75 @@ namespace NowPlaying.Tests
             using (var client = new SpotifyClient(new AppConfig { GrantedScopes = "read-only" }))
             {
                 Assert.False(client.NeedsReconnect);
+            }
+        }
+
+        [Fact]
+        public void CapabilityFlags_AreFalseWhenDisconnectedEvenWithStoredScopes()
+        {
+            var disconnected = new AppConfig
+            {
+                SpotifyClientId = "client-id",
+                GrantedScopes = "user-modify-playback-state user-library-read user-library-modify " +
+                    "playlist-read-private playlist-modify-public playlist-modify-private"
+            };
+            using (var client = new SpotifyClient(disconnected))
+            {
+                Assert.False(client.IsConnected);
+                Assert.False(client.CanControlPlayback);
+                Assert.False(client.CanManageLibrary);
+                Assert.False(client.CanManagePlaylists);
+                Assert.False(client.NeedsReconnect);
+            }
+        }
+
+        [Fact]
+        public void CapabilityFlags_KeepEmptyScopeCompatibilityWhileConnected()
+        {
+            using (var client = new SpotifyClient(ConnectedConfig(string.Empty)))
+            {
+                Assert.True(client.IsConnected);
+                Assert.True(client.CanControlPlayback);
+                Assert.True(client.CanManageLibrary);
+                Assert.True(client.CanManagePlaylists);
+                Assert.False(client.NeedsReconnect);
+                Assert.True(SpotifyClient.GrantsScope(string.Empty, "user-library-read"));
+            }
+        }
+
+        [Fact]
+        public void CapabilityFlags_AreFalseAfterDisconnect()
+        {
+            using (var temp = new TempDirectory())
+            {
+                string path = Path.Combine(temp.Path, "config.json");
+                var config = new AppConfig(path)
+                {
+                    SpotifyClientId = "client-id",
+                    RefreshTokenProtected = "protected-token",
+                    GrantedScopes = "user-modify-playback-state user-library-read user-library-modify " +
+                        "playlist-read-private playlist-modify-public playlist-modify-private"
+                };
+                using (var client = new SpotifyClient(config))
+                {
+                    Assert.True(client.IsConnected);
+                    Assert.True(client.CanControlPlayback);
+                    Assert.True(client.CanManageLibrary);
+                    Assert.True(client.CanManagePlaylists);
+
+                    Assert.True(client.Disconnect());
+
+                    Assert.False(client.IsConnected);
+                    Assert.False(client.CanControlPlayback);
+                    Assert.False(client.CanManageLibrary);
+                    Assert.False(client.CanManagePlaylists);
+                    Assert.False(client.NeedsReconnect);
+                    Assert.False(config.HasSpotifyConnection);
+                    // Empty scopes still mean "old connection" to GrantsScope itself; only the
+                    // IsConnected requirement in the capability properties prevents a false live
+                    // capability after Disconnect.
+                    Assert.True(SpotifyClient.GrantsScope(string.Empty, "user-library-read"));
+                }
             }
         }
 

@@ -6,7 +6,7 @@ namespace NowPlaying.Tests
     public sealed class TrackInfoTests
     {
         [Fact]
-        public void Key_CombinesTitleArtistAndAlbumWithUnitSeparator()
+        public void Key_LengthPrefixesTitleArtistAndAlbum()
         {
             var info = new TrackInfo
             {
@@ -15,15 +15,15 @@ namespace NowPlaying.Tests
                 Album = "TESTING"
             };
 
-            Assert.Equal("Praise The Lord\u001fA$AP Rocky\u001fTESTING", info.Key);
+            Assert.Equal("v2:15:Praise The Lord10:A$AP Rocky7:TESTING", info.Key);
         }
 
         [Fact]
-        public void Key_UsesEmptyStringsForNullParts()
+        public void Key_UsesZeroLengthsForNullParts()
         {
             var info = new TrackInfo();
 
-            Assert.Equal("\u001f\u001f", info.Key);
+            Assert.Equal("v2:0:0:0:", info.Key);
         }
 
         [Fact]
@@ -33,6 +33,40 @@ namespace NowPlaying.Tests
             var second = new TrackInfo { Title = "Song", Artist = "Artist", Album = "Other Album" };
 
             Assert.NotEqual(first.Key, second.Key);
+        }
+
+        [Fact]
+        public void Key_DoesNotCollideWhenAFieldContainsTheOldSeparator()
+        {
+            var first = new TrackInfo { Title = "Song\u001fArtist", Artist = "Album", Album = string.Empty };
+            var second = new TrackInfo { Title = "Song", Artist = "Artist\u001fAlbum", Album = string.Empty };
+
+            // The old raw-separator key made these two different songs identical.
+            Assert.Equal(
+                first.Title + "\u001f" + first.Artist + "\u001f" + first.Album,
+                second.Title + "\u001f" + second.Artist + "\u001f" + second.Album);
+            Assert.NotEqual(first.Key, second.Key);
+            Assert.False(first.Key.Contains('\u001f'));
+            Assert.False(second.Key.Contains('\u001f'));
+        }
+
+        [Fact]
+        public void Key_IsUnambiguousWhenFieldsContainColonsAndDigits()
+        {
+            var first = new TrackInfo { Title = "1:a", Artist = "b", Album = "c" };
+            var second = new TrackInfo { Title = "1", Artist = "a", Album = "b:c" };
+
+            Assert.NotEqual(first.Key, second.Key);
+        }
+
+        [Fact]
+        public void Key_IsDisjointFromTheOldRawSeparatorFormat()
+        {
+            var info = new TrackInfo { Title = "Song", Artist = "Artist", Album = "Album" };
+            string oldKey = info.Title + "\u001f" + info.Artist + "\u001f" + info.Album;
+
+            Assert.NotEqual(oldKey, info.Key);
+            Assert.False(info.Key.Contains('\u001f'));
         }
 
         [Theory]
@@ -110,6 +144,20 @@ namespace NowPlaying.Tests
             var info = new TrackInfo { Title = "Game Changer", Artist = "Hysta, X-Pander" };
 
             Assert.False(info.IsSameSong(null));
+        }
+
+        [Fact]
+        public void IsSameSong_RejectsFramesWithEmptyTitles()
+        {
+            var empty = new TrackInfo { Title = string.Empty, Artist = "Artist", Album = "Album" };
+            var whitespace = new TrackInfo { Title = "   ", Artist = "Artist", Album = "Album" };
+            var titled = new TrackInfo { Title = "Song", Artist = "Artist", Album = "Album" };
+
+            Assert.False(empty.IsSameSong(whitespace));
+            Assert.False(empty.IsSameSong(empty));
+            Assert.False(TrackInfo.Empty().IsSameSong(TrackInfo.Empty()));
+            Assert.False(empty.IsSameSong(titled));
+            Assert.False(titled.IsSameSong(empty));
         }
     }
 }

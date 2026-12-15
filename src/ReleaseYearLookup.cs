@@ -14,25 +14,104 @@ namespace NowPlaying
         private const string AlbumEndpoint = "https://api.deezer.com/album/";
         private const string UserAgent = "NowPlaying/1.0 (Windows tray app)";
 
+        // A partial title, album or artist match must be a whole token run of at least this many
+        // normalized characters: "I", "Up", "Us" or "Art" must not match "I Will Always Love
+        // You", "Up in the Air", "Usher" or "Heart".
+        private const int MinPartialMatchLength = 4;
+
+        // Ranking prefers an exact title over an annotated one, then an exact artist, then an
+        // exact album. An exact title (8) still outranks an annotated title with both an exact
+        // artist and an exact album (4 + 2), so the strongest signal always wins.
+        private const int ScoreTitleExact = 8;
+        private const int ScoreArtistExact = 4;
+        private const int ScoreAlbumExact = 2;
+
+        internal const int MaxCacheEntries = 256;
+        private static readonly TimeSpan RequestSpacing = TimeSpan.FromMilliseconds(1100);
+        private static readonly TimeSpan SuccessCacheLifetime = TimeSpan.FromHours(12);
+        private static readonly TimeSpan MissCacheLifetime = TimeSpan.FromMinutes(15);
+        private static readonly TimeSpan ErrorCacheLifetime = TimeSpan.FromMinutes(5);
+
         private readonly HttpClient _http;
+        private readonly TimeProvider _timeProvider;
         private readonly object _sync = new object();
         private readonly Dictionary<string, CacheEntry> _cache = new Dictionary<string, CacheEntry>(StringComparer.Ordinal);
         private readonly HashSet<string> _inFlight = new HashSet<string>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _rateGate = new SemaphoreSlim(1, 1);
-        private DateTime _lastRequestUtc = DateTime.MinValue;
+        private long _lastRequestTimestamp;
+        private bool _hasRequested;
+        private long _cacheSequence;
 
         public bool Enabled { get; set; }
 
+        // Production constructor. Creates and owns its own handler and HttpClient.
         public ReleaseYearLookup()
+            : this(CreateDefaultHandler(), TimeProvider.System, disposeHandler: true)
         {
-            var handler = new HttpClientHandler
-            {
-                AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
-            };
-            _http = new HttpClient(handler);
+        }
+
+        // Test seam (task 000; foundation for 015). Drive lookups through an in-memory
+        // HttpMessageHandler and control the clock used for the request spacing and the cache
+        // lifetimes. Example:
+        //
+        //   var handler = new StubHttpMessageHandler()
+        //       .EnqueueJson(searchJson)
+        //       .EnqueueJson(albumJson);
+        //   var clock = new StubTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        //   using (var lookup = new ReleaseYearLookup(handler, clock))
+        //   {
+        //       lookup.Enabled = true;
+        //       int? year = await lookup.LookupAsync(track);
+        //       clock.Advance(TimeSpan.FromHours(13)); // lets the 12-hour cache expire
+        //   }
+        //
+        // Ownership: the caller owns `handler` and must dispose it if it holds resources; this
+        // lookup disposes its HttpClient and semaphore, but never the injected handler.
+        // `timeProvider` defaults to TimeProvider.System (real UTC). Endpoints, timeout (8 s),
+        // headers and cache lifetimes are identical to the public constructor. The 1100 ms
+        // request spacing uses the provider's monotonic timestamp (GetTimestamp/GetElapsedTime),
+        // not its wall clock, so an injected test provider must advance its timestamp together
+        // with its UTC clock (see MonotonicStubTimeProvider). The static parsing helpers accept an
+        // explicit `utcNow` where the current year matters. LookupAsync also accepts a
+        // CancellationToken so a lookup superseded by a newer track stops before the album
+        // request.
+        internal ReleaseYearLookup(HttpMessageHandler handler, TimeProvider timeProvider = null)
+            : this(handler, timeProvider ?? TimeProvider.System, disposeHandler: false)
+        {
+        }
+
+        private ReleaseYearLookup(HttpMessageHandler handler, TimeProvider timeProvider, bool disposeHandler)
+        {
+            if (handler == null) throw new ArgumentNullException(nameof(handler));
+            _timeProvider = timeProvider;
+            _http = new HttpClient(handler, disposeHandler);
             _http.Timeout = TimeSpan.FromSeconds(8);
             _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
             _http.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
+        }
+
+        private static HttpMessageHandler CreateDefaultHandler()
+        {
+            return new HttpClientHandler
+            {
+                AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
+            };
+        }
+
+        private DateTime UtcNow
+        {
+            get { return _timeProvider.GetUtcNow().UtcDateTime; }
+        }
+
+        internal int CacheCount
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _cache.Count;
+                }
+            }
         }
 
         public bool Begin(string key)
@@ -55,38 +134,51 @@ namespace NowPlaying
             }
         }
 
-        public async Task<int?> LookupAsync(TrackInfo info)
+        public async Task<int?> LookupAsync(TrackInfo info, CancellationToken cancellationToken = default)
         {
             if (!Enabled || info == null || !info.HasSession) return null;
             string key = info.Key;
             if (string.IsNullOrEmpty(key)) return null;
 
+            // A blank or punctuation-only title cannot identify a release. Do not send Deezer an
+            // empty query and do not cache the frame: the title may still arrive on the next poll.
+            if (Theme.Normalize(info.Title).Length == 0) return null;
+
+            cancellationToken.ThrowIfCancellationRequested();
+
             lock (_sync)
             {
-                if (_cache.TryGetValue(key, out CacheEntry cached) && cached.ExpiresUtc > DateTime.UtcNow)
+                if (_cache.TryGetValue(key, out CacheEntry cached))
                 {
-                    return cached.Year;
+                    if (cached.ExpiresUtc > UtcNow) return cached.Year;
+                    _cache.Remove(key);
                 }
             }
 
             try
             {
-                await _rateGate.WaitAsync();
+                await _rateGate.WaitAsync(cancellationToken);
                 try
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     string searchUrl = SearchEndpoint + "?q=" +
                                        Uri.EscapeDataString(BuildSearchQuery(info)) + "&limit=10";
-                    string searchJson = await GetJsonAsync(searchUrl);
+                    string searchJson = await GetJsonAsync(searchUrl, cancellationToken);
                     string albumId = FindAlbumId(searchJson, info);
                     if (string.IsNullOrEmpty(albumId))
                     {
-                        Cache(key, null, TimeSpan.FromMinutes(15));
+                        cancellationToken.ThrowIfCancellationRequested();
+                        Cache(key, null, MissCacheLifetime);
                         return null;
                     }
 
-                    string albumJson = await GetJsonAsync(AlbumEndpoint + Uri.EscapeDataString(albumId));
-                    int? year = ParseAlbumYear(albumJson);
-                    Cache(key, year, year.HasValue ? TimeSpan.FromHours(12) : TimeSpan.FromMinutes(15));
+                    // A new track may have started while the search was in flight. Do not spend
+                    // another rate-limited request on a track that is no longer current.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string albumJson = await GetJsonAsync(
+                        AlbumEndpoint + Uri.EscapeDataString(albumId), cancellationToken);
+                    int? year = ParseAlbumYear(albumJson, UtcNow);
+                    Cache(key, year, year.HasValue ? SuccessCacheLifetime : MissCacheLifetime);
                     return year;
                 }
                 finally
@@ -94,10 +186,15 @@ namespace NowPlaying
                     _rateGate.Release();
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Superseded by a newer track: do not cache this as a miss or an error.
+                throw;
+            }
             catch (Exception ex)
             {
                 Log.Warning(ex, "Release-year lookup failed");
-                Cache(key, null, TimeSpan.FromMinutes(5));
+                Cache(key, null, ErrorCacheLifetime);
                 return null;
             }
         }
@@ -106,31 +203,82 @@ namespace NowPlaying
         {
             lock (_sync)
             {
-                _cache[key] = new CacheEntry(year, DateTime.UtcNow.Add(lifetime));
+                DateTime now = UtcNow;
+                RemoveExpiredLocked(now);
+                _cache[key] = new CacheEntry(year, now.Add(lifetime), ++_cacheSequence);
+                while (_cache.Count > MaxCacheEntries)
+                {
+                    string oldestKey = null;
+                    long oldestSequence = long.MaxValue;
+                    foreach (KeyValuePair<string, CacheEntry> entry in _cache)
+                    {
+                        if (entry.Value.Sequence < oldestSequence)
+                        {
+                            oldestSequence = entry.Value.Sequence;
+                            oldestKey = entry.Key;
+                        }
+                    }
+                    if (oldestKey == null) break;
+                    _cache.Remove(oldestKey);
+                }
             }
         }
 
-        private async Task<string> GetJsonAsync(string url)
+        private void RemoveExpiredLocked(DateTime now)
         {
-            double waitMs = 1100 - (DateTime.UtcNow - _lastRequestUtc).TotalMilliseconds;
-            if (waitMs > 0)
+            List<string> expired = null;
+            foreach (KeyValuePair<string, CacheEntry> entry in _cache)
             {
-                await Task.Delay((int)waitMs);
+                if (entry.Value.ExpiresUtc <= now)
+                {
+                    if (expired == null) expired = new List<string>();
+                    expired.Add(entry.Key);
+                }
             }
-            _lastRequestUtc = DateTime.UtcNow;
-            return await _http.GetStringAsync(url);
+            if (expired == null) return;
+            foreach (string key in expired) _cache.Remove(key);
+        }
+
+        private async Task<string> GetJsonAsync(string url, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            TimeSpan wait = NextRequestDelay();
+            if (wait > TimeSpan.Zero)
+            {
+                await Task.Delay(wait, _timeProvider, cancellationToken);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            _lastRequestTimestamp = _timeProvider.GetTimestamp();
+            _hasRequested = true;
+            string json = await _http.GetStringAsync(url, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return json;
+        }
+
+        // The spacing is measured with the provider's monotonic timestamp: changing the wall
+        // clock (forward or backward) neither skips the spacing nor stretches it, and the delay
+        // stays a TimeSpan rather than an int conversion that could overflow.
+        private TimeSpan NextRequestDelay()
+        {
+            if (!_hasRequested) return TimeSpan.Zero;
+            TimeSpan elapsed = _timeProvider.GetElapsedTime(_lastRequestTimestamp);
+            if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+            TimeSpan wait = RequestSpacing - elapsed;
+            return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
         }
 
         internal static string BuildSearchQuery(TrackInfo info)
         {
+            if (info == null) return string.Empty;
             string title = (info.Title ?? string.Empty).Trim();
+            if (Theme.Normalize(title).Length == 0) return string.Empty;
             string artist = (info.Artist ?? string.Empty).Trim();
-            return title + " " + artist;
+            return artist.Length == 0 ? title : title + " " + artist;
         }
 
         internal static string FindAlbumId(string json, TrackInfo info)
         {
-            if (string.IsNullOrEmpty(json)) return null;
+            if (string.IsNullOrEmpty(json) || info == null) return null;
             using (JsonDocument document = JsonDocument.Parse(json))
             {
                 JsonElement root = document.RootElement;
@@ -150,8 +298,9 @@ namespace NowPlaying
                 foreach (JsonElement row in rows.EnumerateArray())
                 {
                     if (row.ValueKind != JsonValueKind.Object) continue;
+
                     string candidateTitle = Theme.Normalize(ReadString(row, "title"));
-                    if (!Matches(wantedTitle, candidateTitle)) continue;
+                    if (!TitleMatches(wantedTitle, candidateTitle)) continue;
 
                     string candidateArtist = string.Empty;
                     if (row.TryGetProperty("artist", out JsonElement artist) &&
@@ -159,7 +308,15 @@ namespace NowPlaying
                     {
                         candidateArtist = Theme.Normalize(ReadString(artist, "name"));
                     }
-                    if (!Matches(wantedArtist, candidateArtist)) continue;
+
+                    // An artistless local track is a wildcard: skip the artist filter, but do not
+                    // award artist points for the missing field.
+                    bool artistExact = false;
+                    if (wantedArtist.Length > 0)
+                    {
+                        if (!ArtistMatches(wantedArtist, candidateArtist)) continue;
+                        artistExact = candidateArtist == wantedArtist;
+                    }
 
                     if (!row.TryGetProperty("album", out JsonElement album) ||
                         album.ValueKind != JsonValueKind.Object)
@@ -167,20 +324,23 @@ namespace NowPlaying
                         continue;
                     }
 
+                    // The album is optional. A missing album on either side is not a mismatch and
+                    // is not worth points; two present albums still have to match.
+                    bool albumExact = false;
                     string candidateAlbum = Theme.Normalize(ReadString(album, "title"));
-                    if (wantedAlbum.Length > 0 && candidateAlbum.Length > 0 &&
-                        !Matches(wantedAlbum, candidateAlbum))
+                    if (wantedAlbum.Length > 0 && candidateAlbum.Length > 0)
                     {
-                        continue;
+                        if (!TitleMatches(wantedAlbum, candidateAlbum)) continue;
+                        albumExact = candidateAlbum == wantedAlbum;
                     }
 
                     string id = ReadString(album, "id");
                     if (string.IsNullOrEmpty(id)) continue;
 
                     int score = 0;
-                    if (candidateTitle == wantedTitle) score += 2;
-                    if (candidateArtist == wantedArtist) score += 2;
-                    if (candidateAlbum == wantedAlbum) score += 3;
+                    if (candidateTitle == wantedTitle) score += ScoreTitleExact;
+                    if (artistExact) score += ScoreArtistExact;
+                    if (albumExact) score += ScoreAlbumExact;
                     if (score > bestScore)
                     {
                         bestScore = score;
@@ -191,21 +351,51 @@ namespace NowPlaying
             }
         }
 
-        internal static int? ParseAlbumYear(string json)
+        internal static int? ParseAlbumYear(string json, DateTime? utcNow = null)
         {
             if (string.IsNullOrEmpty(json)) return null;
             using (JsonDocument document = JsonDocument.Parse(json))
             {
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object) return null;
-                return ParseDateYear(ReadString(root, "release_date"));
+                return ParseDateYear(ReadString(root, "release_date"), utcNow);
             }
         }
 
-        private static bool Matches(string wanted, string candidate)
+        private static bool TitleMatches(string wanted, string candidate)
         {
             if (wanted.Length == 0 || candidate.Length == 0) return false;
-            return wanted == candidate || wanted.Contains(candidate) || candidate.Contains(wanted);
+            if (string.Equals(wanted, candidate, StringComparison.Ordinal)) return true;
+            return HasTokenAlignedContainment(wanted, candidate);
+        }
+
+        private static bool ArtistMatches(string wanted, string candidate)
+        {
+            if (wanted.Length == 0) return true;
+            if (candidate.Length == 0) return false;
+            if (string.Equals(wanted, candidate, StringComparison.Ordinal)) return true;
+            return HasTokenAlignedContainment(wanted, candidate);
+        }
+
+        // Annotation handling: one side may be a whole-token run of the other, for example
+        // "song" in "song live" or "song remastered 2011". The shorter side must be long enough
+        // to identify a title and must start and end on token boundaries, so "song" does not
+        // match "songs", "songbird" or a substring in the middle of another word.
+        private static bool HasTokenAlignedContainment(string left, string right)
+        {
+            string shorter = left.Length <= right.Length ? left : right;
+            string longer = left.Length <= right.Length ? right : left;
+            if (shorter.Length < MinPartialMatchLength) return false;
+            int index = longer.IndexOf(shorter, StringComparison.Ordinal);
+            while (index >= 0)
+            {
+                int end = index + shorter.Length;
+                bool startsAtBoundary = index == 0 || longer[index - 1] == ' ';
+                bool endsAtBoundary = end == longer.Length || longer[end] == ' ';
+                if (startsAtBoundary && endsAtBoundary) return true;
+                index = longer.IndexOf(shorter, index + 1, StringComparison.Ordinal);
+            }
+            return false;
         }
 
         private static string ReadString(JsonElement parent, string key)
@@ -220,11 +410,11 @@ namespace NowPlaying
             return string.Empty;
         }
 
-        internal static int? ParseDateYear(string date)
+        internal static int? ParseDateYear(string date, DateTime? utcNow = null)
         {
             if (string.IsNullOrEmpty(date) || date.Length < 4) return null;
             if (!int.TryParse(date.Substring(0, 4), out int year)) return null;
-            int max = DateTime.UtcNow.Year + 1;
+            int max = (utcNow ?? DateTime.UtcNow).Year + 1;
             if (year < 1900 || year > max) return null;
             return year;
         }
@@ -239,11 +429,13 @@ namespace NowPlaying
         {
             public readonly int? Year;
             public readonly DateTime ExpiresUtc;
+            public readonly long Sequence;
 
-            public CacheEntry(int? year, DateTime expiresUtc)
+            public CacheEntry(int? year, DateTime expiresUtc, long sequence)
             {
                 Year = year;
                 ExpiresUtc = expiresUtc;
+                Sequence = sequence;
             }
         }
     }

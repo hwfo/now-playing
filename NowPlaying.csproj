@@ -4,7 +4,7 @@
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWindowsForms>true</UseWindowsForms>
-    <LangVersion>latest</LangVersion>
+    <LangVersion>14.0</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -28,8 +28,11 @@
     <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Deterministic>true</Deterministic>
-    <DebugType>none</DebugType>
-    <DebugSymbols>false</DebugSymbols>
+    <!-- Release single-file output stays PDB-free; Debug builds keep portable PDBs. -->
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+    <DebugType Condition="'$(Configuration)' != 'Release'">portable</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' != 'Release'">true</DebugSymbols>
     <Prefer32Bit>false</Prefer32Bit>
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -49,18 +52,34 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="MinVer" Version="6.0.0" PrivateAssets="All" />
-    <PackageReference Include="Serilog" Version="4.4.1" />
-    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="MinVer" Version="8.0.0" PrivateAssets="All" />
+    <PackageReference Include="Serilog" Version="4.4.2" />
+    <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
   </ItemGroup>
+
+  <!-- Record the MinVer version next to the published exe so BuildInstaller can
+       refuse to package an app built for a different version or commit. -->
+  <Target Name="WritePublishedVersion" AfterTargets="Publish">
+    <PropertyGroup>
+      <PublishedVersionPath>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(PublishDir)', 'NowPlaying.version'))</PublishedVersionPath>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(PublishedVersionPath)"
+                      Lines="$(Version)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true"
+                      Encoding="ASCII" />
+  </Target>
 
   <Target Name="BuildInstaller" DependsOnTargets="MinVer">
     <PropertyGroup>
-      <InstallerAppPath>$(MSBuildProjectDirectory)\dist\NowPlaying.exe</InstallerAppPath>
+      <InstallerAppPath>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(PublishDir)', 'NowPlaying.exe'))</InstallerAppPath>
+      <InstallerAppVersionPath>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(PublishDir)', 'NowPlaying.version'))</InstallerAppVersionPath>
       <InstallerScriptPath>$(MSBuildProjectDirectory)\installer\NowPlaying.iss</InstallerScriptPath>
       <InstallerOutputDirectory>$(MSBuildProjectDirectory)\dist\installer</InstallerOutputDirectory>
       <InstallerFileName>NowPlaying-Setup-$(Version).exe</InstallerFileName>
       <InstallerSetupPath>$(InstallerOutputDirectory)\$(InstallerFileName)</InstallerSetupPath>
+      <PublishedAppVersion Condition="Exists('$(InstallerAppVersionPath)')">$([System.IO.File]::ReadAllText('$(InstallerAppVersionPath)').Trim())</PublishedAppVersion>
+      <InstallerAppTicks Condition="Exists('$(InstallerAppPath)')">$([System.IO.File]::GetLastWriteTime('$(InstallerAppPath)').Ticks)</InstallerAppTicks>
       <IsccPath Condition="'$(IsccPath)' == '' AND Exists('$(LOCALAPPDATA)\Programs\Inno Setup 7\ISCC.exe')">$(LOCALAPPDATA)\Programs\Inno Setup 7\ISCC.exe</IsccPath>
       <IsccPath Condition="'$(IsccPath)' == '' AND Exists('$(LOCALAPPDATA)\Programs\Inno Setup 6\ISCC.exe')">$(LOCALAPPDATA)\Programs\Inno Setup 6\ISCC.exe</IsccPath>
       <IsccPath Condition="'$(IsccPath)' == '' AND Exists('$(ProgramFiles)\Inno Setup 7\ISCC.exe')">$(ProgramFiles)\Inno Setup 7\ISCC.exe</IsccPath>
@@ -69,26 +88,51 @@
       <IsccPath Condition="'$(IsccPath)' == '' AND Exists('C:\Program Files (x86)\Inno Setup 6\ISCC.exe')">C:\Program Files (x86)\Inno Setup 6\ISCC.exe</IsccPath>
     </PropertyGroup>
 
+    <!-- A published exe older than any build input would package stale code. -->
+    <ItemGroup>
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\NowPlaying.csproj" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\src\*.cs" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\src\app.manifest" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\assets\icon.ico" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\global.json" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\NuGet.config" Condition="Exists('$(MSBuildProjectDirectory)\NuGet.config')" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\Directory.Build.props" Condition="Exists('$(MSBuildProjectDirectory)\Directory.Build.props')" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\Directory.Build.targets" Condition="Exists('$(MSBuildProjectDirectory)\Directory.Build.targets')" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\Directory.Packages.props" Condition="Exists('$(MSBuildProjectDirectory)\Directory.Packages.props')" />
+    </ItemGroup>
+    <ItemGroup>
+      <InstallerAppInput>
+        <LastWriteTicks>$([System.DateTime]::Parse('%(ModifiedTime)').Ticks)</LastWriteTicks>
+      </InstallerAppInput>
+    </ItemGroup>
+
     <Error Condition="!Exists('$(InstallerAppPath)')"
            Text="The published app was not found at $(InstallerAppPath). Run: dotnet publish NowPlaying.csproj -c Release" />
+    <Error Condition="!Exists('$(InstallerAppVersionPath)')"
+           Text="The published app version marker was not found at $(InstallerAppVersionPath). Run: dotnet publish NowPlaying.csproj -c Release" />
+    <Error Condition="Exists('$(InstallerAppVersionPath)') AND '$(PublishedAppVersion)' != '$(Version)'"
+           Text="The published app at $(InstallerAppPath) is version '$(PublishedAppVersion)', but this installer expects '$(Version)'. Re-run: dotnet publish NowPlaying.csproj -c Release -p:MinVerVersionOverride=$(Version)" />
+    <Error Condition="Exists('$(InstallerAppPath)') AND '$(InstallerAppTicks)' &lt; '%(InstallerAppInput.LastWriteTicks)'"
+           Text="The published app at $(InstallerAppPath) is older than %(InstallerAppInput.FullPath). Re-run: dotnet publish NowPlaying.csproj -c Release" />
     <Error Condition="'$(IsccPath)' == ''"
            Text="Inno Setup was not found. Install it with: winget install JRSoftware.InnoSetup.7 -e --scope user" />
 
     <MakeDir Directories="$(InstallerOutputDirectory)" />
-    <Exec Command="&quot;$(IsccPath)&quot; /DMyAppVersion=$(Version) /DMyFileVersion=$(FileVersion) &quot;$(InstallerScriptPath)&quot;" />
+    <Exec Command="&quot;$(IsccPath)&quot; /DMyAppVersion=$(Version) /DMyFileVersion=$(FileVersion) /DMyAppSource=&quot;$(InstallerAppPath)&quot; &quot;$(InstallerScriptPath)&quot;" />
     <Error Condition="!Exists('$(InstallerSetupPath)')"
            Text="The installer was not produced at $(InstallerSetupPath)." />
 
-    <GetFileHash Files="$(InstallerSetupPath)" Algorithm="SHA256">
+    <GetFileHash Files="$(InstallerAppPath);$(InstallerSetupPath)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="InstallerHashItems" />
     </GetFileHash>
     <WriteLinesToFile File="$(InstallerOutputDirectory)\SHA256SUMS.txt"
-                      Lines="@(InstallerHashItems->'%(FileHash)  $(InstallerFileName)')"
+                      Lines="@(InstallerHashItems->'%(FileHash)  %(Filename)%(Extension)')"
                       Overwrite="true"
                       WriteOnlyWhenDifferent="true"
                       Encoding="ASCII" />
 
     <Message Importance="high" Text="Installer: $(InstallerSetupPath)" />
-    <Message Importance="high" Text="SHA256:    @(InstallerHashItems->'%(FileHash)')" />
+    <Message Importance="high" Text="SHA256:" />
+    <Message Importance="high" Text="  @(InstallerHashItems->'%(FileHash)  %(Filename)%(Extension)')" />
   </Target>
 </Project>
