@@ -32,7 +32,7 @@ The card shows the album cover, song title, artist, album, release year (when it
 - Drag the card where you want it, or let it hide when it loses focus. A pinned card hides on `Esc` or a tray click like an unpinned one; unpinning a visible inactive card hides it.
 - On first run the card appears once. Later launches stay in the tray unless the card is pinned or `--show` is passed. **Start with Windows** is an app-owned per-user startup entry (Settings or tray) that writes the quoted path of the current executable and respects Task Manager's disabled state; a pinned card is restored on screen at sign-in.
 - Single instance: launching it again brings the card back; `--settings` opens Settings instead. A launch while the first copy is exiting can take over.
-- The card is keyboard-accessible: `Tab` moves through Previous, Play/Pause, Next, Heart and Plus, `Space`/`Enter` activates the focused button, and the controls expose accessible names and state.
+- The card is mouse-operated: Previous, Play/Pause, Next, Heart and Plus are not tab stops and do not respond to keyboard activation; their accessible names and states remain available to screen readers. `Esc` still hides the card.
 
 ## Requirements
 

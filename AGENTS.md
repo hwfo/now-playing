@@ -66,6 +66,7 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - A tray double-click is one `MouseClick` plus a `DoubleClick`: the click already toggles the card, so `TrayAppContext.NotifyMouseDoubleClick` only restores the foreground a second press took away. Showing the card there again makes it hide and reappear.
 - Clicking the tray icon deactivates the card before the click event arrives, so the deactivation may already have hidden it. `TrayAppContext.NotifyMouseClick` therefore asks `NowPlayingForm.WasJustHiddenByDeactivation` before showing it again, or the card would hide and immediately come back.
 - A single left click toggles the card even while it is pinned; unpinning hides a visible inactive card, display changes revalidate the card bounds, and Settings/About suppress card show/activation through `SuppressHide`. Preserve `DecideTrayClick`, `ShouldHideOnUnpin`, `RevalidateDisplayBounds` and `MayShowOrActivate`.
+- The card is mouse-only: its buttons must not be tab stops or handle keyboard activation (no Space/Enter activation and no focus ring). `Esc` is the only card keyboard shortcut and hides the card; all commands stay in the tray menu.
 - The title block is sized for two lines (`208x52`). Re-measure the title font before reducing that height.
 - Preserve the dark theme, owner-drawn controls, and the compact card layout.
 

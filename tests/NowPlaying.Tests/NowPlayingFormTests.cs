@@ -997,7 +997,7 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Card_ExposesAccessibleNamesRolesAndTabStops()
+        public void Card_ExposesAccessibleNamesAndRolesButIsMouseOnly()
         {
             using (var form = Card())
             {
@@ -1015,18 +1015,20 @@ namespace NowPlaying.Tests
 
                 foreach (CardButton button in new CardButton[] { previous, playPause, next, heart, plus })
                 {
-                    Assert.True(button.TabStop);
+                    Assert.False(button.TabStop);
+                    Assert.False(button.CanSelect);
                     Assert.Equal(AccessibleRole.PushButton, button.AccessibleRole);
                     Assert.Equal(AccessibleRole.PushButton, button.AccessibilityObject.Role);
                     Assert.Equal("Press", button.AccessibilityObject.DefaultAction);
                 }
 
-                Assert.True(previous.TabIndex < playPause.TabIndex);
-                Assert.True(playPause.TabIndex < next.TabIndex);
-                Assert.True(next.TabIndex < heart.TabIndex);
-                Assert.True(heart.TabIndex < plus.TabIndex);
+                // The whole card is mouse-operated: no control takes keyboard focus or is a tab stop.
+                foreach (Control control in form.Controls)
+                {
+                    Assert.False(control.TabStop);
+                }
 
-                // Decorative controls are reached by their accessible names, not the Tab key.
+                // Decorative controls keep their accessible names and roles for screen readers.
                 foreach (TextBlock block in form.Controls.OfType<TextBlock>())
                 {
                     Assert.False(block.TabStop);
