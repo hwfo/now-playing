@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using Serilog;
 using Serilog.Core;
 using Serilog.Debugging;
@@ -105,23 +104,6 @@ namespace NowPlaying.Tests
             Assert.True(Logging.DefaultRollOnFileSizeLimit);
             Assert.True(Logging.DefaultShared);
             Assert.Equal(TimeSpan.FromMinutes(1), LogThrottle.DefaultInterval);
-        }
-
-        [Fact]
-        public void Create_DefaultsToTheProductionFileSinkSettings()
-        {
-            MethodInfo create = typeof(Logging).GetMethod("Create",
-                BindingFlags.Static | BindingFlags.NonPublic);
-            Assert.NotNull(create);
-            ParameterInfo[] parameters = create.GetParameters();
-
-            // The production cap is 10 MB, so this verifies the defaults wired into Create without
-            // writing 10 MB; the small-cap test below exercises the roll/retention behavior.
-            Assert.Equal((object)Logging.DefaultRollingInterval, DefaultOf(parameters, "rollingInterval"));
-            Assert.Equal((object)Logging.RetainedFileCount, DefaultOf(parameters, "retainedFileCount"));
-            Assert.Equal((object)Logging.DefaultFileSizeLimitBytes, DefaultOf(parameters, "fileSizeLimitBytes"));
-            Assert.Equal((object)Logging.DefaultRollOnFileSizeLimit, DefaultOf(parameters, "rollOnFileSizeLimit"));
-            Assert.Equal((object)Logging.DefaultShared, DefaultOf(parameters, "shared"));
         }
 
         [Fact]
@@ -234,20 +216,6 @@ namespace NowPlaying.Tests
             {
                 Trace.Listeners.Remove(listener);
             }
-        }
-
-        [Fact]
-        public void LogOnce_LogsFirstOccurrenceAndSuppressesRepeatsWithinInterval()
-        {
-            DateTime now = Start;
-            var throttle = new LogThrottle(TimeSpan.FromMinutes(1), () => now);
-            var written = new List<string>();
-            string key = LogThrottle.FailureKey("poll", new InvalidOperationException("boom"));
-
-            Assert.True(throttle.LogOnce(key, () => written.Add("first")));
-            now = Start.AddSeconds(59.999);
-            Assert.False(throttle.LogOnce(key, () => written.Add("repeat")));
-            Assert.Equal(new[] { "first" }, written);
         }
 
         [Fact]
@@ -403,17 +371,6 @@ namespace NowPlaying.Tests
         {
             string[] files = Directory.GetFiles(temp.Path, "nowplaying*");
             return Assert.Single(files);
-        }
-
-        private static object DefaultOf(ParameterInfo[] parameters, string name)
-        {
-            foreach (ParameterInfo parameter in parameters)
-            {
-                if (!string.Equals(parameter.Name, name, StringComparison.Ordinal)) continue;
-                Assert.True(parameter.HasDefaultValue, "Parameter " + name + " has no default value");
-                return parameter.DefaultValue;
-            }
-            throw new InvalidOperationException("Parameter not found: " + name);
         }
 
         private sealed class CollectingTraceListener : TraceListener

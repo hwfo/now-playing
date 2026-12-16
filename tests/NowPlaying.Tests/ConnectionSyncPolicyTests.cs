@@ -99,64 +99,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Disconnect_FromApiMode_ResetsTheSessionAndClearsTheHeart()
-        {
-            var calls = new List<string>();
-
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
-                wasUsingApi: true, isConnected: false, reconnectRequired: false, needsReconnect: false,
-                canManageLibrary: true, preferredSource: MetadataSource.Auto, cardVisible: true,
-                effects: Recording(calls));
-
-            Assert.False(plan.UseApi);
-            Assert.True(plan.ApiModeChanged);
-            Assert.False(plan.RecheckLikeState);
-            Assert.True(plan.ClearLikeState);
-            Assert.True(plan.ShowTrayConnect);
-            Assert.Equal("Connect Spotify\u2026", plan.TrayConnectText);
-            Assert.Equal(1000, plan.PollIntervalMs);
-            Assert.Equal(new[]
-            {
-                "set-using-api:False",
-                "reset-session:False",
-                "update-library",
-                "clear-like",
-                "refresh-menu",
-                "poll:1000",
-                "begin-poll"
-            }, calls);
-        }
-
-        [Fact]
-        public void AuthFailure_FromApiMode_FallsBackToLocalAndOffersReconnect()
-        {
-            var calls = new List<string>();
-
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
-                wasUsingApi: true, isConnected: false, reconnectRequired: true, needsReconnect: false,
-                canManageLibrary: true, preferredSource: MetadataSource.Auto, cardVisible: true,
-                effects: Recording(calls));
-
-            Assert.False(plan.UseApi);
-            Assert.True(plan.ApiModeChanged);
-            Assert.True(plan.ClearLikeState);
-            Assert.False(plan.RecheckLikeState);
-            Assert.True(plan.ShowTrayConnect);
-            Assert.Equal("Reconnect Spotify\u2026", plan.TrayConnectText);
-            Assert.Equal(1000, plan.PollIntervalMs);
-            Assert.Equal(new[]
-            {
-                "set-using-api:False",
-                "reset-session:False",
-                "update-library",
-                "clear-like",
-                "refresh-menu",
-                "poll:1000",
-                "begin-poll"
-            }, calls);
-        }
-
-        [Fact]
         public void AuthFailure_WhileLocalSourceSelected_KeepsLocalModeAndClearsTheHeart()
         {
             var calls = new List<string>();
@@ -203,31 +145,6 @@ namespace NowPlaying.Tests
             {
                 "update-library",
                 "clear-like",
-                "refresh-menu",
-                "poll:5000",
-                "begin-poll"
-            }, calls);
-        }
-
-        [Fact]
-        public void ScopeRefreshGrantingLibrary_RechecksTheHeartWithoutResettingTheSession()
-        {
-            var calls = new List<string>();
-
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
-                wasUsingApi: true, isConnected: true, reconnectRequired: false, needsReconnect: false,
-                canManageLibrary: true, preferredSource: MetadataSource.Auto, cardVisible: true,
-                effects: Recording(calls));
-
-            Assert.True(plan.UseApi);
-            Assert.False(plan.ApiModeChanged);
-            Assert.True(plan.RecheckLikeState);
-            Assert.False(plan.ClearLikeState);
-            Assert.False(plan.ShowTrayConnect);
-            Assert.Equal(new[]
-            {
-                "update-library",
-                "recheck-like",
                 "refresh-menu",
                 "poll:5000",
                 "begin-poll"

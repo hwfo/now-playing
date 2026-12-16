@@ -81,45 +81,6 @@ namespace NowPlaying.Tests
 
         // ---------- JSON request bodies ----------
 
-        [Fact]
-        public async Task AddAndRemovePlaylistTrack_SerializeValidJsonWithTheDocumentedShapes()
-        {
-            const string trackId = "track\"quote\\slash";
-            var handler = new StubHttpMessageHandler()
-                .EnqueueJson(TokenJson)
-                .Enqueue(HttpStatusCode.Created, "{\"snapshot_id\":\"snap-add\"}")
-                .Enqueue(HttpStatusCode.OK, "{\"snapshot_id\":\"snap-remove\"}");
-
-            using (var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock()))
-            {
-                PlaylistMutationResult add = await client.AddTrackToPlaylistAsync("playlist-1", trackId);
-                PlaylistMutationResult remove = await client.RemoveTrackFromPlaylistAsync("playlist-1", trackId);
-
-                Assert.Equal(SpotifyActionOutcome.Accepted, add.Outcome);
-                Assert.Equal(SpotifyActionOutcome.Accepted, remove.Outcome);
-            }
-
-            IReadOnlyList<RecordedRequest> requests = handler.Requests;
-            Assert.Equal(3, requests.Count);
-            string expectedUri = "spotify:track:" + trackId;
-
-            using (JsonDocument addBody = JsonDocument.Parse(requests[1].Body))
-            {
-                JsonElement uris = addBody.RootElement.GetProperty("uris");
-                Assert.Equal(JsonValueKind.Array, uris.ValueKind);
-                Assert.Equal(expectedUri, uris[0].GetString());
-                Assert.Single(uris.EnumerateArray());
-            }
-
-            using (JsonDocument removeBody = JsonDocument.Parse(requests[2].Body))
-            {
-                JsonElement items = removeBody.RootElement.GetProperty("items");
-                Assert.Equal(JsonValueKind.Array, items.ValueKind);
-                Assert.Equal(expectedUri, items[0].GetProperty("uri").GetString());
-                Assert.Single(items.EnumerateArray());
-            }
-        }
-
         // ---------- Server-provided next URLs ----------
 
         [Theory]

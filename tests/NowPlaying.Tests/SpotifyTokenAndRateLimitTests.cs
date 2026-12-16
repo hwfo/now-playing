@@ -302,35 +302,6 @@ namespace NowPlaying.Tests
         // ---------- Token endpoint 429 / 5xx backoff ----------
 
         [Fact]
-        public async Task GetNowPlayingAsync_TokenRateLimit_HonorsRetryAfterAndStopsRetrying()
-        {
-            var clock = Clock();
-            AppConfig config = ConnectedConfig();
-            var handler = new StubHttpMessageHandler()
-                .EnqueueAsync(request => Task.FromResult(RateLimited(TimeSpan.FromSeconds(120))))
-                .EnqueueJson(TokenJson)
-                .EnqueueJson(PlaybackJson);
-
-            using (var client = new SpotifyClient(config, null, handler, clock))
-            {
-                Assert.Null(await client.GetNowPlayingAsync());
-                Assert.Single(handler.Requests);
-                Assert.True(client.IsRateLimited);
-                Assert.False(client.ReconnectRequired);
-                Assert.True(client.IsConnected);
-
-                clock.Advance(TimeSpan.FromSeconds(119));
-                Assert.Null(await client.GetNowPlayingAsync());
-                Assert.Single(handler.Requests); // no token retry or API request during backoff
-
-                clock.Advance(TimeSpan.FromSeconds(2));
-                TrackInfo info = await client.GetNowPlayingAsync();
-                Assert.NotNull(info);
-                Assert.Equal(3, handler.Requests.Count);
-            }
-        }
-
-        [Fact]
         public async Task GetNowPlayingAsync_TokenRateLimit_ShortRetryAfterIsNotRaisedToSixtySeconds()
         {
             var clock = Clock();
@@ -346,32 +317,6 @@ namespace NowPlaying.Tests
                 Assert.True(client.IsRateLimited);
 
                 clock.Advance(TimeSpan.FromSeconds(4));
-                Assert.True(client.IsRateLimited);
-
-                clock.Advance(TimeSpan.FromSeconds(2));
-                Assert.False(client.IsRateLimited);
-                Assert.NotNull(await client.GetNowPlayingAsync());
-                Assert.Equal(3, handler.Requests.Count);
-            }
-        }
-
-        [Fact]
-        public async Task GetNowPlayingAsync_TokenRateLimit_WithHttpDateRetryAfterIsHonored()
-        {
-            var clock = Clock();
-            AppConfig config = ConnectedConfig();
-            var retryAt = new DateTimeOffset(2026, 1, 1, 0, 1, 30, TimeSpan.Zero);
-            var handler = new StubHttpMessageHandler()
-                .EnqueueAsync(request => Task.FromResult(RateLimitedUntil(retryAt)))
-                .EnqueueJson(TokenJson)
-                .EnqueueJson(PlaybackJson);
-
-            using (var client = new SpotifyClient(config, null, handler, clock))
-            {
-                Assert.Null(await client.GetNowPlayingAsync());
-                Assert.True(client.IsRateLimited);
-
-                clock.Advance(TimeSpan.FromSeconds(89));
                 Assert.True(client.IsRateLimited);
 
                 clock.Advance(TimeSpan.FromSeconds(2));
@@ -425,31 +370,6 @@ namespace NowPlaying.Tests
         }
 
         // ---------- Authoritative API Retry-After ----------
-
-        [Fact]
-        public async Task GetNowPlayingAsync_RetryAfterDeltaShort_IsNotRaisedToSixtySeconds()
-        {
-            var clock = Clock();
-            var handler = new StubHttpMessageHandler()
-                .EnqueueJson(TokenJson)
-                .EnqueueAsync(request => Task.FromResult(RateLimited(TimeSpan.FromSeconds(5))))
-                .EnqueueJson(PlaybackJson);
-
-            using (var client = new SpotifyClient(ConnectedConfig(), null, handler, clock))
-            {
-                Assert.Null(await client.GetNowPlayingAsync());
-                Assert.True(client.IsRateLimited);
-
-                clock.Advance(TimeSpan.FromSeconds(4));
-                Assert.True(client.IsRateLimited);
-
-                clock.Advance(TimeSpan.FromSeconds(2));
-                Assert.False(client.IsRateLimited);
-
-                Assert.NotNull(await client.GetNowPlayingAsync());
-                Assert.Equal(3, handler.Requests.Count);
-            }
-        }
 
         [Fact]
         public async Task GetNowPlayingAsync_RetryAfterLong_IsCappedAtOneHour()

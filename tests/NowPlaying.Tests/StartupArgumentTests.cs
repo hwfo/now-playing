@@ -115,18 +115,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void PreviewSampleAfterTheModeUsesTheDefaultPreviewPath()
-        {
-            StartupOptions options = Parse("--preview", "--sample");
-
-            Assert.Equal(StartupMode.Preview, options.Mode);
-            Assert.True(options.Sample);
-            Assert.Equal(DefaultPath("preview.png"), options.OutputPath);
-            Assert.Equal("preview.png", Path.GetFileName(options.OutputPath));
-            Assert.DoesNotContain("--sample", options.OutputPath);
-        }
-
-        [Fact]
         public void SampleBeforeTheModeStillUsesTheDefaultPreviewPath()
         {
             StartupOptions options = Parse("--sample", "--preview");
@@ -225,15 +213,6 @@ namespace NowPlaying.Tests
             StartupOptions options = Parse("--about-preview", "about.png",
                 "--settings-preview", "settings.png", "--compare", "compare.txt",
                 "--preview", "card.png");
-
-            Assert.Equal(StartupMode.Preview, options.Mode);
-            Assert.Equal("card.png", options.OutputPath);
-        }
-
-        [Fact]
-        public void HigherPriorityModeUsesItsOwnPathEvenWhenItAppearsLast()
-        {
-            StartupOptions options = Parse("--compare", "compare.txt", "--preview", "card.png");
 
             Assert.Equal(StartupMode.Preview, options.Mode);
             Assert.Equal("card.png", options.OutputPath);

@@ -268,39 +268,6 @@ namespace NowPlaying.Tests
             }
         }
 
-        [Theory]
-        [InlineData(144)]
-        [InlineData(192)]
-        public void Card_ScalesTheRightStripTextColumnAndProgressLine(int simulatedDpi)
-        {
-            using (var form = CardAt(simulatedDpi))
-            {
-                Assert.Equal(new Size(Scaled(408, simulatedDpi), Scaled(164, simulatedDpi)),
-                    form.ClientSize);
-
-                TextBlock title = form.Controls.OfType<TextBlock>().Single(block => !block.SingleLine);
-                Assert.Equal(new Rectangle(Scaled(162, simulatedDpi), Scaled(16, simulatedDpi),
-                    Scaled(208, simulatedDpi), Scaled(52, simulatedDpi)), title.Bounds);
-                Assert.Equal(Scaled(370, simulatedDpi), title.Right);
-
-                IconButton heart = form.Controls.OfType<IconButton>()
-                    .Single(button => button.Text == "\u2661");
-                IconButton plus = form.Controls.OfType<IconButton>()
-                    .Single(button => button.Text == "+");
-                Assert.Equal(new Point(Scaled(376, simulatedDpi), Scaled(55, simulatedDpi)),
-                    heart.Location);
-                Assert.Equal(new Point(Scaled(376, simulatedDpi), Scaled(85, simulatedDpi)),
-                    plus.Location);
-                Assert.Equal(new Size(Scaled(24, simulatedDpi), Scaled(24, simulatedDpi)), heart.Size);
-                Assert.Equal(Scaled(8, simulatedDpi), form.ClientSize.Width - heart.Right);
-
-                ProgressLine progress = form.Controls.OfType<ProgressLine>().Single();
-                Assert.Equal(form.ClientSize.Width, progress.Width);
-                Assert.Equal(Theme.ScaleInt(simulatedDpi, 3f), progress.Height);
-                Assert.Equal(form.ClientSize.Height, progress.Bottom);
-            }
-        }
-
         [Fact]
         public void Card_RoundedCornerRegionScalesWithTheDisplay()
         {

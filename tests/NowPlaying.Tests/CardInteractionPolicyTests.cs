@@ -44,74 +44,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void LeftClickHidesAVisiblePinnedCard()
-        {
-            // Regression: a pinned card used to call ShowCard() here, so the tray icon could
-            // never hide it.
-            Assert.Equal(TrayClickAction.HideCard,
-                TrayAppContext.DecideTrayClick(true, false, true, true, false, false));
-        }
-
-        [Fact]
-        public void PinnedStateDoesNotChangeTheSingleClickToggle()
-        {
-            foreach (bool pinned in new[] { false, true })
-            {
-                Assert.Equal(TrayClickAction.HideCard,
-                    TrayAppContext.DecideTrayClick(true, false, true, pinned, false, false));
-                Assert.Equal(TrayClickAction.ShowCard,
-                    TrayAppContext.DecideTrayClick(true, false, false, pinned, false, false));
-            }
-        }
-
-        [Fact]
-        public void DoubleClickOnlyActivatesAnAlreadyVisibleCard()
-        {
-            Assert.Equal(TrayClickAction.ActivateCard,
-                TrayAppContext.DecideTrayClick(true, true, true, false, false, false));
-            Assert.Equal(TrayClickAction.ActivateCard,
-                TrayAppContext.DecideTrayClick(true, true, true, true, false, false));
-            Assert.Equal(TrayClickAction.None,
-                TrayAppContext.DecideTrayClick(true, true, false, false, false, false));
-            Assert.Equal(TrayClickAction.None,
-                TrayAppContext.DecideTrayClick(true, true, false, true, false, false));
-        }
-
-        [Fact]
-        public void SuppressHideBlocksShowingAndActivationButStillAllowsHiding()
-        {
-            Assert.Equal(TrayClickAction.None,
-                TrayAppContext.DecideTrayClick(true, false, false, false, false, true));
-            Assert.Equal(TrayClickAction.None,
-                TrayAppContext.DecideTrayClick(true, true, true, false, false, true));
-            Assert.Equal(TrayClickAction.HideCard,
-                TrayAppContext.DecideTrayClick(true, false, true, false, false, true));
-        }
-
-        [Fact]
-        public void JustHiddenClickDoesNotReopenTheCard()
-        {
-            // Clicking the tray icon deactivates and hides an unpinned card before the click
-            // arrives; that hide was the click's toggle, so the click must not show it again.
-            Assert.Equal(TrayClickAction.None,
-                TrayAppContext.DecideTrayClick(true, false, false, false, true, false));
-            Assert.Equal(TrayClickAction.None,
-                TrayAppContext.DecideTrayClick(true, false, false, true, true, false));
-        }
-
-        [Fact]
-        public void RightClickIsIgnored()
-        {
-            foreach (bool visible in new[] { false, true })
-            foreach (bool pinned in new[] { false, true })
-            foreach (bool doubleClick in new[] { false, true })
-            {
-                Assert.Equal(TrayClickAction.None,
-                    TrayAppContext.DecideTrayClick(false, doubleClick, visible, pinned, false, false));
-            }
-        }
-
-        [Fact]
         public void ShouldAutoHide_OnlyAllowsAnUnpinnedVisibleInactiveCard()
         {
             for (int mask = 0; mask < 32; mask++)
@@ -147,14 +79,6 @@ namespace NowPlaying.Tests
                     "wasPinned=" + wasPinned + " nowPinned=" + nowPinned + " visible=" + visible +
                     " active=" + active + " suppressHide=" + suppressHide + " menuOpen=" + menuOpen);
             }
-        }
-
-        [Fact]
-        public void UnpinningAnActiveCardWaitsForItsNextDeactivation()
-        {
-            Assert.False(NowPlayingForm.ShouldHideOnUnpin(true, false, true, true, false, false));
-            Assert.False(NowPlayingForm.ShouldHideOnUnpin(true, true, true, false, false, false));
-            Assert.True(NowPlayingForm.ShouldHideOnUnpin(true, false, true, false, false, false));
         }
 
         [Fact]

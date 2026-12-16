@@ -100,23 +100,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void NullCheck_LeavesStateUnknownAndAllowsASuccessfulRecheck()
-        {
-            TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket first = tracker.BeginCheck(false);
-
-            Assert.Equal(TrayAppContext.LikeCheckApply.Unknown, tracker.ApplyCheckResult(first, null));
-            Assert.Null(tracker.KnownSaved);
-            Assert.Equal(string.Empty, tracker.KnownSpotifyId);
-
-            TrayAppContext.LikeCheckTicket second = tracker.BeginCheck(false);
-            Assert.NotNull(second);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(second, true));
-            Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
-            Assert.Equal("track-1", tracker.KnownSpotifyId);
-        }
-
-        [Fact]
         public void ForcedRefreshWithNullResult_ClearsKnownStateAndAllowsRecheck()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();

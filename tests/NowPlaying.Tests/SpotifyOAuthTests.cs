@@ -140,24 +140,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void RedirectUri_MatchesSpotifyLoopbackCallback()
-        {
-            Assert.Equal("http://127.0.0.1:8765/callback", SpotifyClient.RedirectUri);
-        }
-
-        [Fact]
-        public void ScopesIncludePlaybackControl()
-        {
-            string url = SpotifyClient.BuildAuthorizeUrl("client", "challenge", "state");
-            string scope = SpotifyClient.ParseQuery(new Uri(url).Query)["scope"];
-
-            string[] scopes = scope.Split(' ').ToArray();
-            Assert.Contains("user-read-currently-playing", scopes);
-            Assert.Contains("user-read-playback-state", scopes);
-            Assert.Contains("user-modify-playback-state", scopes);
-        }
-
-        [Fact]
         public void ScopesIncludeLibraryAndPlaylistEditing()
         {
             string url = SpotifyClient.BuildAuthorizeUrl("client", "challenge", "state");

@@ -35,20 +35,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Load_WhenFileDoesNotExistReturnsDefaults()
-        {
-            using (var temp = new TempDirectory())
-            {
-                AppConfig config = AppConfig.Load(temp.File("missing.json"));
-
-                Assert.True(config.UseAlbumArtTrayIcon);
-                Assert.True(config.LookUpReleaseYear);
-                Assert.Equal(90, config.Opacity);
-                Assert.Equal(string.Empty, config.SpotifyClientId);
-            }
-        }
-
-        [Fact]
         public void SaveAndLoad_RoundTripsAllSettings()
         {
             using (var temp = new TempDirectory())

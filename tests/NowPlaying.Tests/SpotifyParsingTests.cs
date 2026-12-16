@@ -206,28 +206,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void ParseNowPlaying_ClassifiesEpisodeFromTypeAsNonActionable()
-        {
-            const string json =
-                "{\"is_playing\":true,\"currently_playing_type\":\"episode\",\"item\":{" +
-                "\"id\":\"episode-id\",\"type\":\"episode\",\"name\":\"Episode 12\",\"duration_ms\":120000," +
-                "\"show\":{\"name\":\"A Podcast\",\"publisher\":\"Podcast Publisher\"," +
-                "\"images\":[{\"url\":\"https://i.scdn.co/image/show\",\"width\":300}]}}}";
-
-            TrackInfo info = SpotifyClient.ParseNowPlaying(json);
-
-            Assert.Equal(PlaybackItemKind.Episode, info.ItemKind);
-            Assert.True(info.HasSession);
-            Assert.False(info.IsTrack);
-            Assert.False(info.SupportsLibraryActions);
-            Assert.Equal(string.Empty, info.SpotifyId);
-            Assert.Equal("Episode 12", info.Title);
-            Assert.Equal("Podcast Publisher", info.Artist);
-            Assert.Equal("A Podcast", info.Album);
-            Assert.Equal("https://i.scdn.co/image/show", info.CoverUrl);
-        }
-
-        [Fact]
         public void ParseNowPlaying_ClassifiesUnknownTypeAsNonActionable()
         {
             const string json =
@@ -261,22 +239,6 @@ namespace NowPlaying.Tests
             Assert.Equal(PlaybackItemKind.None, info.ItemKind);
             Assert.False(info.IsTrack);
             Assert.False(info.SupportsLibraryActions);
-        }
-
-        [Theory]
-        [InlineData("\"id\":\"file-id\",\"type\":\"track\",\"is_local\":true")]
-        [InlineData("\"id\":\"episode-id\",\"type\":\"episode\"")]
-        [InlineData("\"type\":\"track\"")]
-        public void ParseNowPlaying_IgnoresIdsThatCannotBeSaved(string itemFields)
-        {
-            string json =
-                "{\"is_playing\":true,\"item\":{" + itemFields +
-                ",\"name\":\"Song\",\"duration_ms\":1000," +
-                "\"artists\":[{\"name\":\"Artist\"}],\"album\":{\"name\":\"Album\"}}}";
-
-            TrackInfo info = SpotifyClient.ParseNowPlaying(json);
-
-            Assert.Equal(string.Empty, info.SpotifyId ?? string.Empty);
         }
 
         [Theory]

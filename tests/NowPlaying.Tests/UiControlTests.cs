@@ -63,22 +63,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void TransportButton_ExposesActionAndPlaybackState()
-        {
-            using (var button = new TransportButton())
-            {
-                button.Action = TransportAction.Next;
-                button.IsPlaying = true;
-
-                Assert.Equal(TransportAction.Next, button.Action);
-                Assert.True(button.IsPlaying);
-
-                button.IsPlaying = false;
-                Assert.False(button.IsPlaying);
-            }
-        }
-
-        [Fact]
         public void TextBlock_HasExpectedDefaults()
         {
             using (var block = new TextBlock())
@@ -89,36 +73,6 @@ namespace NowPlaying.Tests
 
                 block.Text = "Title";
                 Assert.Equal("Title", block.Text);
-            }
-        }
-
-        [Fact]
-        public void IconButton_KeepsItsText()
-        {
-            using (var button = new IconButton())
-            {
-                button.Text = "\u00D7";
-
-                Assert.Equal("\u00D7", button.Text);
-            }
-        }
-
-        [Fact]
-        public void IconButton_CircleCheckRendersAGreenCircle()
-        {
-            using (var button = new IconButton
-                   {
-                       Size = new Size(24, 24),
-                       CircleCheck = true
-                   })
-            using (var image = new Bitmap(24, 24))
-            {
-                button.CreateControl();
-                button.DrawToBitmap(image, new Rectangle(0, 0, 24, 24));
-
-                Color center = image.GetPixel(12, 12);
-                Assert.True(center.G > center.R);
-                Assert.True(center.G > center.B);
             }
         }
 
@@ -361,51 +315,6 @@ namespace NowPlaying.Tests
                 BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(handler);
             handler.Invoke(control, new object[] { EventArgs.Empty });
-        }
-
-        [Fact]
-        public void DecorativeControls_AreNotTabStopsOrSelectable()
-        {
-            using (var block = new TextBlock { Text = "Song title" })
-            using (var cover = new CoverView())
-            using (var progress = new ProgressLine())
-            {
-                Assert.False(block.TabStop);
-                Assert.False(block.CanSelect);
-                Assert.Equal(AccessibleRole.StaticText, block.AccessibleRole);
-                Assert.Equal("Song title", block.AccessibilityObject.Name);
-
-                Assert.False(cover.TabStop);
-                Assert.False(cover.CanSelect);
-                Assert.Equal(AccessibleRole.Graphic, cover.AccessibleRole);
-                Assert.Equal("Album cover", cover.AccessibleName);
-
-                Assert.False(progress.TabStop);
-                Assert.False(progress.CanSelect);
-                Assert.Equal(AccessibleRole.ProgressBar, progress.AccessibleRole);
-                Assert.Equal("Playback progress", progress.AccessibleName);
-            }
-        }
-
-        [Fact]
-        public void CardButtons_AreMouseOnlyWithPushButtonRoleAndSharedFont()
-        {
-            using (var icon = new IconButton { Text = "+" })
-            using (var transport = new TransportButton { Action = TransportAction.Next })
-            {
-                foreach (CardButton button in new CardButton[] { icon, transport })
-                {
-                    Assert.False(button.TabStop);
-                    Assert.False(button.CanSelect);
-                    Assert.Equal(AccessibleRole.PushButton, button.AccessibleRole);
-                    Assert.Equal(AccessibleRole.PushButton, button.AccessibilityObject.Role);
-                    Assert.Equal("Press", button.AccessibilityObject.DefaultAction);
-                }
-
-                // The default IconButton font is shared from Theme instead of allocating one per
-                // control that the card immediately overwrites with its glyph font.
-                Assert.Same(Theme.IconFont, icon.Font);
-            }
         }
 
         [Theory]

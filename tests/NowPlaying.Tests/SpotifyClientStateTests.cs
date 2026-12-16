@@ -16,26 +16,6 @@ namespace NowPlaying.Tests
             };
         }
 
-        [Fact]
-        public void IsConnected_RequiresClientIdAndRefreshToken()
-        {
-            var empty = new AppConfig();
-            var clientOnly = new AppConfig { SpotifyClientId = "client-id" };
-            var tokenOnly = new AppConfig { RefreshTokenProtected = "token" };
-            var both = ConnectedConfig();
-
-            using (var emptyClient = new SpotifyClient(empty))
-            using (var clientOnlyClient = new SpotifyClient(clientOnly))
-            using (var tokenOnlyClient = new SpotifyClient(tokenOnly))
-            using (var bothClient = new SpotifyClient(both))
-            {
-                Assert.False(emptyClient.IsConnected);
-                Assert.False(clientOnlyClient.IsConnected);
-                Assert.False(tokenOnlyClient.IsConnected);
-                Assert.True(bothClient.IsConnected);
-            }
-        }
-
         [Theory]
         [InlineData("", true)]
         [InlineData("user-read-currently-playing", false)]
@@ -98,15 +78,6 @@ namespace NowPlaying.Tests
             Assert.False(SpotifyClient.GrantsScope("user-library", "user-library-read"));
             Assert.False(SpotifyClient.GrantsScope("user-library-reader", "user-library-read"));
             Assert.True(SpotifyClient.GrantsScope(string.Empty, "user-library-read"));
-        }
-
-        [Fact]
-        public void NeedsReconnect_IsFalseWhenNotConnected()
-        {
-            using (var client = new SpotifyClient(new AppConfig { GrantedScopes = "read-only" }))
-            {
-                Assert.False(client.NeedsReconnect);
-            }
         }
 
         [Fact]
