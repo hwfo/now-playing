@@ -418,6 +418,29 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public async Task RateLimitRemaining_FollowsTheAuthoritativeBackoffUntilItExpires()
+        {
+            var clock = Clock();
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(TokenJson)
+                .EnqueueAsync(request => Task.FromResult(RateLimited(TimeSpan.FromSeconds(120))));
+
+            using (var client = new SpotifyClient(ConnectedConfig(), null, handler, clock))
+            {
+                Assert.Equal(TimeSpan.Zero, client.RateLimitRemaining);
+                Assert.Null(await client.GetNowPlayingAsync());
+                Assert.Equal(TimeSpan.FromSeconds(120), client.RateLimitRemaining);
+
+                clock.Advance(TimeSpan.FromSeconds(100));
+                Assert.Equal(TimeSpan.FromSeconds(20), client.RateLimitRemaining);
+
+                clock.Advance(TimeSpan.FromSeconds(20));
+                Assert.Equal(TimeSpan.Zero, client.RateLimitRemaining);
+                Assert.False(client.IsRateLimited);
+            }
+        }
+
+        [Fact]
         public async Task GetNowPlayingAsync_RetryAfterAbsent_UsesExponentialBackoff()
         {
             var clock = Clock();

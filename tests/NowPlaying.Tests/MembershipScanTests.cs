@@ -41,6 +41,20 @@ namespace NowPlaying.Tests
                     isRateLimited));
         }
 
+        [Theory]
+        [InlineData(true, true, false, true, false)] // UI tear-down must not wait
+        [InlineData(false, false, false, true, false)] // disconnected
+        [InlineData(false, true, true, true, false)] // reconnect required
+        [InlineData(false, true, false, false, false)] // not rate limited
+        [InlineData(false, true, false, true, true)] // pause and resume after the backoff
+        public void ShouldWaitOutMembershipRateLimit_OnlyPausesForATemporaryRateLimit(
+            bool uiSuppressed, bool isConnected, bool reconnectRequired, bool isRateLimited,
+            bool expected)
+        {
+            Assert.Equal(expected, TrayAppContext.ShouldWaitOutMembershipRateLimit(uiSuppressed,
+                isConnected, reconnectRequired, isRateLimited));
+        }
+
         [Fact]
         public async Task RunMembershipScanAsync_FailedReadIsStillFollowedByTheInterRequestDelay()
         {
