@@ -274,6 +274,9 @@ namespace NowPlaying
         private string _cachedCoverUrl;
         private byte[] _cachedCoverBytes;
         private string _grantedScopes;
+        // Once Spotify rejects the playlist-items fields filter, every later playlist scan uses
+        // the unfiltered request instead of paying a 400 + retry per playlist.
+        private volatile bool _playlistItemsUnfiltered;
         private bool _pendingCredentialSave;
         private DateTime _credentialSaveRetryUtc = DateTime.MinValue;
         // volatile: read by UI/status code without taking the token gate.
@@ -350,6 +353,25 @@ namespace NowPlaying
         public bool IsRateLimited
         {
             get { return IsRateLimitPaused; }
+        }
+
+        // Time until the active Web API or token-endpoint backoff ends. Zero when requests are
+        // allowed. Callers that resume work after a 429 (the membership scan, local track id
+        // resolution) wait for this instead of guessing or polling.
+        public TimeSpan RateLimitRemaining
+        {
+            get
+            {
+                DateTime now = UtcNow;
+                lock (_rateLimitSync)
+                {
+                    DateTime until = _rateLimitedUntil > _tokenBackoffUntilUtc
+                        ? _rateLimitedUntil
+                        : _tokenBackoffUntilUtc;
+                    TimeSpan remaining = until - now;
+                    return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+                }
+            }
         }
 
         // True after an automatic token refresh failed with invalid_grant/invalid_client (or an
@@ -1154,7 +1176,7 @@ namespace NowPlaying
             {
                 const int pageSize = PlaylistItemsPageSize;
                 var ids = new HashSet<string>(StringComparer.Ordinal);
-                var scanState = new PlaylistItemsScanState();
+                var scanState = new PlaylistItemsScanState { UseUnfiltered = _playlistItemsUnfiltered };
                 int offset = 0;
                 bool complete = false;
                 bool truncated = false;
@@ -1247,6 +1269,7 @@ namespace NowPlaying
                 {
                     response.Dispose();
                     if (scanState != null) scanState.UseUnfiltered = true;
+                    _playlistItemsUnfiltered = true;
                     response = await SendAuthorizedAsync(HttpMethod.Get, baseUrl);
                 }
             }

@@ -347,6 +347,34 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public async Task GetPlaylistTrackIdsAsync_RemembersTheFieldsFallbackForLaterScans()
+        {
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(TokenJson)
+                .EnqueueJson("{}", HttpStatusCode.BadRequest)
+                .EnqueueJson(PlaylistItemsJson(0, 50, 50))
+                .EnqueueJson(PlaylistItemsJson(0, 50, 50));
+
+            using (var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock()))
+            {
+                PlaylistTrackIdsResult first = await client.GetPlaylistTrackIdsAsync("playlist-1");
+                PlaylistTrackIdsResult second = await client.GetPlaylistTrackIdsAsync("playlist-2");
+
+                Assert.True(first.Complete);
+                Assert.True(second.Complete);
+                Assert.Equal(50, first.TrackIds.Count);
+                Assert.Equal(50, second.TrackIds.Count);
+            }
+
+            IReadOnlyList<RecordedRequest> requests = handler.Requests;
+            Assert.Equal(4, requests.Count); // token, filtered 400, unfiltered playlist-1, unfiltered playlist-2
+            Assert.Contains("fields=", requests[1].Url);
+            Assert.DoesNotContain("fields=", requests[2].Url);
+            Assert.DoesNotContain("fields=", requests[3].Url);
+            Assert.Contains("playlist-2", requests[3].Url);
+        }
+
+        [Fact]
         public async Task GetPlaylistTrackIdsAsync_ReportsTruncatedAtThePageCap()
         {
             Assert.Equal(400, SpotifyClient.MaxPlaylistItemsPages);

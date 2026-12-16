@@ -72,6 +72,7 @@ namespace NowPlaying
         private string _scanAfterResolveKey;
         private string _resolveFailedKey;
         private DateTime _resolveRetryUtc = DateTime.MinValue;
+        private int _resolveFailures;
 
         // A large playlist collection is indexed in batches. Opening the menu again continues
         // where the previous batch stopped, because each finished playlist is saved by snapshot.
@@ -1673,23 +1674,39 @@ namespace NowPlaying
 
             if (!scanPlaylists &&
                 string.Equals(_resolveFailedKey, key, StringComparison.Ordinal) &&
-                DateTime.UtcNow < _resolveRetryUtc)
+                (DateTime.UtcNow < _resolveRetryUtc ||
+                 !LocalTrackResolvePolicy.ShouldRetryAutomatically(_resolveFailures)))
             {
                 return;
             }
 
             if (string.Equals(_resolvingTrackKey, key, StringComparison.Ordinal)) return;
             _resolvingTrackKey = key;
-            var ignored = ResolveLocalTrackStateAsync(info);
+            var ignored = ResolveLocalTrackStateAsync(info, scanPlaylists);
         }
 
-        private async Task ResolveLocalTrackStateAsync(TrackInfo info)
+        private async Task ResolveLocalTrackStateAsync(TrackInfo info, bool immediate)
         {
             if (IsUiSuppressed || !CanUseLibraryActions(info) || !_spotify.IsConnected) return;
             string key = TrackStateKey(info);
             long accountEpoch = GetAccountCacheEpoch();
             try
             {
+                if (!immediate)
+                {
+                    // Skipping several songs in a row must not start a lookup for each skipped
+                    // track. Wait briefly and only resolve the track that is still current, so the
+                    // API quota is spent on the song the user actually stopped on.
+                    await Task.Delay(LocalTrackResolvePolicy.SettleDelay);
+                    if (!LocalTrackResolvePolicy.ShouldStartDelayedResolve(IsUiSuppressed,
+                            _spotify.IsConnected, IsStillCurrent(info),
+                            string.Equals(_resolvingTrackKey, key, StringComparison.Ordinal)) ||
+                        accountEpoch != GetAccountCacheEpoch())
+                    {
+                        return;
+                    }
+                }
+
                 string trackId = await _spotify.FindTrackIdAsync(info);
                 if (IsUiSuppressed || !IsStillCurrent(info)) return;
                 if (accountEpoch != GetAccountCacheEpoch() || !_spotify.IsConnected)
@@ -1705,6 +1722,8 @@ namespace NowPlaying
                 }
 
                 _resolveFailedKey = null;
+                _resolveFailures = 0;
+                _resolveRetryUtc = DateTime.MinValue;
                 _resolvedTrackId = trackId;
                 _resolvedTrackKey = info.Key;
                 _resolvedTrackSource = info.Source;
@@ -1759,8 +1778,14 @@ namespace NowPlaying
         private void MarkResolveFailed(string key)
         {
             if (string.IsNullOrEmpty(key)) return;
-            _resolveFailedKey = key;
-            _resolveRetryUtc = DateTime.UtcNow.AddMinutes(2);
+            if (!string.Equals(_resolveFailedKey, key, StringComparison.Ordinal))
+            {
+                _resolveFailedKey = key;
+                _resolveFailures = 0;
+            }
+            _resolveFailures++;
+            _resolveRetryUtc = DateTime.UtcNow.Add(LocalTrackResolvePolicy.RetryDelay(
+                _spotify.IsRateLimited, _spotify.RateLimitRemaining, _resolveFailures));
         }
 
         // The heart is only accurate when the Web API supplied a track id. In local-session mode
@@ -2132,39 +2157,77 @@ namespace NowPlaying
             MembershipScanResult outcome = null;
             try
             {
-                outcome = await RunMembershipScanAsync(
-                    playlists,
-                    MembershipPlaylistsPerRefresh,
-                    playlist => _membership.HasCompleteData(playlist.Id, playlist.SnapshotId),
-                    playlist => _membership.GetGeneration(playlist.Id),
-                    playlist => _spotify.GetPlaylistTrackIdsAsync(playlist.Id),
-                    (playlist, generation, read) =>
+                while (true)
+                {
+                    outcome = await RunMembershipScanAsync(
+                        playlists,
+                        MembershipPlaylistsPerRefresh,
+                        playlist => _membership.HasCompleteData(playlist.Id, playlist.SnapshotId),
+                        playlist => _membership.GetGeneration(playlist.Id),
+                        playlist => _spotify.GetPlaylistTrackIdsAsync(playlist.Id),
+                        (playlist, generation, read) =>
+                        {
+                            if (accountEpoch != GetAccountCacheEpoch() ||
+                                membershipEpoch != _membership.GetEpoch() ||
+                                !CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists))
+                            {
+                                // The caches were cleared for another account/connection while this
+                                // playlist was being read; never apply the old account's data.
+                                return false;
+                            }
+                            // A local add/remove while this playlist was being read wins: its overlay
+                            // stays and a later scan confirms it instead of this stale result erasing
+                            // it. Incomplete/truncated reads are filtered out before this callback.
+                            if (!_membership.Update(playlist.Id, playlist.SnapshotId, read.TrackIds, generation,
+                                    membershipEpoch, persist: false))
+                            {
+                                return false;
+                            }
+                            dirty = true;
+                            UpdateMembershipState(_lastInfo);
+                            return true;
+                        },
+                        () => ShouldStopMembershipScan() ||
+                              !CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists) ||
+                              accountEpoch != GetAccountCacheEpoch() ||
+                              membershipEpoch != _membership.GetEpoch(),
+                        delay => Task.Delay(delay));
+
+                    // A rate limit stops the batch without losing its completed playlists. Wait out
+                    // the exact backoff Spotify asked for and continue the remaining reads instead
+                    // of leaving them unchecked until the menu is opened again.
+                    if (outcome == null || !outcome.Stopped) break;
+                    if (!ShouldWaitOutMembershipRateLimit(IsUiSuppressed, _spotify.IsConnected,
+                            _spotify.ReconnectRequired, _spotify.IsRateLimited))
                     {
-                        if (accountEpoch != GetAccountCacheEpoch() ||
+                        break;
+                    }
+                    if (accountEpoch != GetAccountCacheEpoch() ||
+                        membershipEpoch != _membership.GetEpoch())
+                    {
+                        break;
+                    }
+
+                    // Wake periodically instead of sleeping for the full Retry-After so a
+                    // disconnect, account change or shutdown cancels the wait promptly.
+                    bool aborted = false;
+                    while (_spotify.IsRateLimited)
+                    {
+                        TimeSpan slice = _spotify.RateLimitRemaining;
+                        if (slice <= TimeSpan.Zero) slice = TimeSpan.FromMilliseconds(250);
+                        if (slice > TimeSpan.FromSeconds(1)) slice = TimeSpan.FromSeconds(1);
+                        await Task.Delay(slice);
+                        if (IsUiSuppressed || !_spotify.IsConnected || _spotify.ReconnectRequired ||
+                            accountEpoch != GetAccountCacheEpoch() ||
                             membershipEpoch != _membership.GetEpoch() ||
                             !CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists))
                         {
-                            // The caches were cleared for another account/connection while this
-                            // playlist was being read; never apply the old account's data.
-                            return false;
+                            aborted = true;
+                            break;
                         }
-                        // A local add/remove while this playlist was being read wins: its overlay
-                        // stays and a later scan confirms it instead of this stale result erasing
-                        // it. Incomplete/truncated reads are filtered out before this callback.
-                        if (!_membership.Update(playlist.Id, playlist.SnapshotId, read.TrackIds, generation,
-                                membershipEpoch, persist: false))
-                        {
-                            return false;
-                        }
-                        dirty = true;
-                        UpdateMembershipState(_lastInfo);
-                        return true;
-                    },
-                    () => ShouldStopMembershipScan() ||
-                          !CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists) ||
-                          accountEpoch != GetAccountCacheEpoch() ||
-                          membershipEpoch != _membership.GetEpoch(),
-                    delay => Task.Delay(delay));
+                    }
+                    if (aborted) break;
+                }
             }
             catch (Exception ex)
             {
@@ -2432,6 +2495,14 @@ namespace NowPlaying
         {
             return ShouldStopMembershipScan(IsUiSuppressed, _spotify.IsConnected, _spotify.ReconnectRequired,
                 _spotify.IsRateLimited);
+        }
+
+        // A rate limit is a temporary pause, not a reason to drop the rest of the membership
+        // batch. UI teardown, a disconnect or a reconnect requirement still ends the scan.
+        internal static bool ShouldWaitOutMembershipRateLimit(bool uiSuppressed, bool isConnected,
+            bool reconnectRequired, bool isRateLimited)
+        {
+            return !uiSuppressed && isConnected && !reconnectRequired && isRateLimited;
         }
 
         // Testable batch loop for playlist membership reads. Every attempted read (successful,
@@ -2755,6 +2826,7 @@ namespace NowPlaying
             _apiRetryUtc = DateTime.MinValue;
             _resolveFailedKey = null;
             _resolveRetryUtc = DateTime.MinValue;
+            _resolveFailures = 0;
             // A connection/auth transition (or a Settings resync) invalidates every in-flight
             // like check/toggle generation and clears the old cached state. An in-flight toggle
             // still owns the busy flag until it completes, but its result is rejected as stale.
@@ -2822,6 +2894,7 @@ namespace NowPlaying
             _scanAfterResolveKey = null;
             _resolveFailedKey = null;
             _resolveRetryUtc = DateTime.MinValue;
+            _resolveFailures = 0;
 
             // Do not leave the previous account's playlist names or checks on screen.
             try
