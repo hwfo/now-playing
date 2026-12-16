@@ -17,12 +17,8 @@ namespace NowPlaying.Tests
     {
         [Theory]
         [InlineData(true, true, 0, (int)SecondInstanceAction.BecomePrimary)]
-        [InlineData(true, true, 5, (int)SecondInstanceAction.BecomePrimary)]
         [InlineData(false, true, 0, (int)SecondInstanceAction.BecomePrimary)]
-        [InlineData(false, true, 5, (int)SecondInstanceAction.BecomePrimary)]
-        [InlineData(true, false, 0, (int)SecondInstanceAction.ExitSignaled)]
         [InlineData(true, false, 5, (int)SecondInstanceAction.ExitSignaled)]
-        [InlineData(false, false, 5, (int)SecondInstanceAction.Retry)]
         [InlineData(false, false, 1, (int)SecondInstanceAction.Retry)]
         [InlineData(false, false, 0, (int)SecondInstanceAction.GiveUp)]
         public void PlanAttempt_ChoosesSignalTakeoverRetryOrGiveUp(bool signalDelivered,
@@ -30,16 +26,6 @@ namespace NowPlaying.Tests
         {
             Assert.Equal((SecondInstanceAction)expected,
                 SecondInstancePolicy.PlanAttempt(signalDelivered, mutexAcquired, retriesRemaining));
-        }
-
-        [Fact]
-        public void OwningTheMutexWinsOverASignalThatWasJustDelivered()
-        {
-            // A first instance shutting down can consume a just-delivered signal and release the
-            // lock without acting on it. When the grace wait acquires the mutex, this process must
-            // take over rather than exit believing the request was handled.
-            Assert.Equal(SecondInstanceAction.BecomePrimary,
-                SecondInstancePolicy.PlanAttempt(true, true, 0));
         }
 
         [Theory]

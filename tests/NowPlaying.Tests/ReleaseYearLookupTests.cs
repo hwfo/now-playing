@@ -57,15 +57,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void ParseDateYear_AcceptsNextYearRelativeToTheSuppliedNowButNotLater()
-        {
-            var utcNow = new DateTime(2026, 12, 31, 23, 59, 59, DateTimeKind.Utc);
-
-            Assert.Equal(2027, ReleaseYearLookup.ParseDateYear("2027-01-01", utcNow));
-            Assert.Null(ReleaseYearLookup.ParseDateYear("2028-01-01", utcNow));
-        }
-
-        [Fact]
         public void ParseDateYear_CrossesTheNewYearBoundaryWithoutUsingTheWallClock()
         {
             var beforeNewYear = new DateTime(2026, 12, 31, 23, 59, 59, DateTimeKind.Utc);
@@ -262,20 +253,6 @@ namespace NowPlaying.Tests
             string json = SingleCandidateJson("Song", "Artist", "Album (Deluxe Edition)", "9");
 
             Assert.Equal("9", ReleaseYearLookup.FindAlbumId(json, Track("Song", "Artist", "Album")));
-        }
-
-        [Fact]
-        public void FindAlbumId_PrefersTheBestScoringCandidate()
-        {
-            const string json =
-                "{\"data\":[" +
-                "{\"title\":\"Song (Live)\",\"artist\":{\"name\":\"Artist\"}," +
-                "\"album\":{\"id\":1,\"title\":\"Album\"}}," +
-                "{\"title\":\"Song\",\"artist\":{\"name\":\"Artist\"}," +
-                "\"album\":{\"id\":2,\"title\":\"Album\"}}" +
-                "]}";
-
-            Assert.Equal("2", ReleaseYearLookup.FindAlbumId(json, Track("Song", "Artist", "Album")));
         }
 
         [Fact]

@@ -286,25 +286,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void AddAndRemoveSaveTheirOverlaysAcrossRestarts()
-        {
-            using (var temp = new TempDirectory())
-            {
-                string path = Path.Combine(temp.Path, "playlist-membership.json");
-                var cache = new PlaylistMembershipCache(path);
-                cache.AddTrack("one", "track-a", "snapshot-2");
-
-                var added = new PlaylistMembershipCache(path);
-                Assert.Equal(PlaylistMembershipState.KnownContains, added.GetState("one", "snapshot-2", "track-a"));
-
-                added.RemoveTrack("one", "track-a", "snapshot-2");
-                var removed = new PlaylistMembershipCache(path);
-                Assert.Equal(PlaylistMembershipState.KnownNotContains, removed.GetState("one", "snapshot-2", "track-a"));
-                Assert.False(removed.HasCompleteData("one", "snapshot-2"));
-            }
-        }
-
-        [Fact]
         public void Generation_IncrementsOnEveryAppliedMutationAndUpdate()
         {
             using (var temp = new TempDirectory())

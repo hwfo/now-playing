@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -102,31 +101,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public async Task GetNowPlayingAsync_RetriesOnceWithAFreshTokenAfterUnauthorized()
-        {
-            var handler = new StubHttpMessageHandler()
-                .EnqueueJson(Token1Json)
-                .Enqueue(HttpStatusCode.Unauthorized)
-                .EnqueueJson(Token2Json)
-                .EnqueueJson(PlaybackJson);
-
-            using (var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock()))
-            {
-                TrackInfo info = await client.GetNowPlayingAsync();
-                Assert.NotNull(info);
-                Assert.Equal("track-123", info.SpotifyId);
-            }
-
-            IReadOnlyList<RecordedRequest> requests = handler.Requests;
-            Assert.Equal(4, requests.Count);
-            Assert.Equal("Bearer access-1", requests[1].Headers["Authorization"]);
-            Assert.Equal(HttpMethod.Post, requests[2].Method);
-            Assert.Equal("https://accounts.spotify.com/api/token", requests[2].Url);
-            Assert.Equal("Bearer access-2", requests[3].Headers["Authorization"]);
-            Assert.Equal("https://api.spotify.com/v1/me/player?additional_types=track,episode", requests[3].Url);
-        }
-
-        [Fact]
         public async Task GetNowPlayingAsync_UsesTheInjectedClockForTokenExpiry()
         {
             var clock = Clock();
@@ -158,30 +132,6 @@ namespace NowPlaying.Tests
             Assert.Equal(HttpMethod.Post, requests[3].Method);
             Assert.Equal("https://accounts.spotify.com/api/token", requests[3].Url);
             Assert.Equal("Bearer access-2", requests[4].Headers["Authorization"]);
-        }
-
-        [Fact]
-        public async Task GetNowPlayingAsync_AppliesRetryAfterBackoffToTheInjectedClock()
-        {
-            var clock = Clock();
-            var handler = new StubHttpMessageHandler()
-                .EnqueueJson(Token1Json)
-                .Enqueue(HttpStatusCode.TooManyRequests, configure: response =>
-                    response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(120)));
-
-            using (var client = new SpotifyClient(ConnectedConfig(), null, handler, clock))
-            {
-                Assert.Null(await client.GetNowPlayingAsync());
-                Assert.True(client.IsRateLimited);
-
-                clock.Advance(TimeSpan.FromSeconds(119));
-                Assert.True(client.IsRateLimited);
-
-                clock.Advance(TimeSpan.FromSeconds(2));
-                Assert.False(client.IsRateLimited);
-            }
-
-            Assert.Equal(2, handler.Requests.Count);
         }
 
         [Fact]

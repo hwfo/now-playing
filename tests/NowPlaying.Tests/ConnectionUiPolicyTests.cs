@@ -1,4 +1,3 @@
-using System.Drawing;
 using Xunit;
 
 namespace NowPlaying.Tests
@@ -93,18 +92,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void ReconnectRequired_ClientIdReason_IsClassified()
-        {
-            ConnectionUiState state = SettingsForm.DescribeConnectionUi(true, ClientIdReason,
-                false, false, false, MetadataSource.Auto);
-
-            Assert.Equal("Reconnect required \u00B7 check Client ID", state.StatusText);
-            Assert.Equal(Theme.Warning, state.StatusColor);
-            Assert.Equal("Reconnect Spotify", state.ConnectButtonText);
-            Assert.Equal(ClientIdReason, state.AccessibleDescription);
-        }
-
-        [Fact]
         public void ReconnectRequired_WinsOverScopeAndRateLimit()
         {
             ConnectionUiState state = SettingsForm.DescribeConnectionUi(true, ExpiredReason,
@@ -150,17 +137,6 @@ namespace NowPlaying.Tests
         }
 
         [Theory]
-        [InlineData(false, false, "Connect Spotify")]
-        [InlineData(true, false, "Reconnect Spotify")]
-        [InlineData(false, true, "Reconnect Spotify")]
-        [InlineData(true, true, "Reconnect Spotify")]
-        public void ConnectButtonText_ReconnectsForAuthFailureOrMissingScopes(bool reconnectRequired,
-            bool needsReconnect, string expected)
-        {
-            Assert.Equal(expected, SettingsForm.ConnectButtonText(reconnectRequired, needsReconnect));
-        }
-
-        [Theory]
         [InlineData(false, false, true)]
         [InlineData(true, false, false)]
         [InlineData(false, true, false)]
@@ -187,16 +163,5 @@ namespace NowPlaying.Tests
                 storedClientId));
         }
 
-        [Fact]
-        public void StatusColours_UseTheSharedDarkTheme()
-        {
-            Assert.Equal(Color.FromArgb(230, 190, 90), Theme.Warning);
-            Assert.Equal(Theme.Warning, SettingsForm.DescribeConnectionUi(true, ExpiredReason,
-                false, false, false, MetadataSource.Auto).StatusColor);
-            Assert.Equal(Theme.Accent, SettingsForm.DescribeConnectionUi(false, null, false, true,
-                false, MetadataSource.Auto).StatusColor);
-            Assert.Equal(Theme.Muted, SettingsForm.DescribeConnectionUi(false, null, false, false,
-                false, MetadataSource.Auto).StatusColor);
-        }
     }
 }

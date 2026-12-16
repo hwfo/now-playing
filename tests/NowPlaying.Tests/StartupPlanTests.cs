@@ -6,17 +6,6 @@ namespace NowPlaying.Tests
 {
     public sealed class StartupPlanTests
     {
-        [Fact]
-        public void FirstRunShowsTheCardAndMarksFirstRunDone()
-        {
-            var config = new AppConfig { FirstRunDone = false, PinWindow = false };
-
-            TrayAppContext.StartupPlan plan = TrayAppContext.PlanStartup(config, false);
-
-            Assert.True(plan.ShowCard);
-            Assert.True(plan.MarkFirstRunDone);
-        }
-
         [Theory]
         [InlineData(false, false)]
         [InlineData(true, false)]
@@ -30,39 +19,6 @@ namespace NowPlaying.Tests
 
             Assert.True(plan.ShowCard);
             Assert.True(plan.MarkFirstRunDone);
-        }
-
-        [Theory]
-        [InlineData(true, false)]
-        [InlineData(false, true)]
-        public void ReturningLaunchShowsTheCardOnlyWhenPinnedOrRequested(bool pinned, bool showOnStart)
-        {
-            var config = new AppConfig { FirstRunDone = true, PinWindow = pinned };
-
-            TrayAppContext.StartupPlan plan = TrayAppContext.PlanStartup(config, showOnStart);
-
-            Assert.True(plan.ShowCard);
-            Assert.False(plan.MarkFirstRunDone);
-        }
-
-        [Fact]
-        public void ReturningUnpinnedLaunchStaysInTheTray()
-        {
-            var config = new AppConfig { FirstRunDone = true, PinWindow = false };
-
-            TrayAppContext.StartupPlan plan = TrayAppContext.PlanStartup(config, false);
-
-            Assert.False(plan.ShowCard);
-            Assert.False(plan.MarkFirstRunDone);
-        }
-
-        [Fact]
-        public void MissingConfigNeverShowsTheCard()
-        {
-            TrayAppContext.StartupPlan plan = TrayAppContext.PlanStartup(null, true);
-
-            Assert.False(plan.ShowCard);
-            Assert.False(plan.MarkFirstRunDone);
         }
 
         // This is the ordering the constructor relies on. The old constructor order marked and

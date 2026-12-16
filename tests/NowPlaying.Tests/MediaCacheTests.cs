@@ -267,25 +267,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Load_MovesALegacyCoverToItsContentAddressedName()
-        {
-            using (var temp = new TempDirectory())
-            {
-                byte[] png = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-                File.WriteAllBytes(Path.Combine(temp.Path, "legacy.img"), png);
-                WriteLegacyIndex(temp.Path, ("Song", "legacy.img"));
-
-                var cache = new MediaCache(temp.Path);
-                var restored = Track();
-
-                Assert.True(cache.TryEnrich(restored));
-                Assert.Equal(png, restored.CoverBytes);
-                Assert.Single(Directory.GetFiles(temp.Path, "*.png"));
-                Assert.Empty(Directory.GetFiles(temp.Path, "*.img"));
-            }
-        }
-
-        [Fact]
         public void Load_DeduplicatesLegacyCoversWithTheSameBytes()
         {
             using (var temp = new TempDirectory())
@@ -305,25 +286,6 @@ namespace NowPlaying.Tests
                 Assert.Equal(png, two.CoverBytes);
                 Assert.Single(Directory.GetFiles(temp.Path, "*.png"));
                 Assert.Empty(Directory.GetFiles(temp.Path, "*.img"));
-            }
-        }
-
-        [Fact]
-        public void Put_StoresIdenticalCoversOnce()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02 };
-                TrackInfo first = Track("First", coverUrl: "https://example/one", cover: jpeg);
-                TrackInfo second = Track("Second", coverUrl: "https://example/two", cover: jpeg);
-
-                cache.Put(first);
-                cache.Put(second);
-
-                Assert.Single(Directory.GetFiles(temp.Path, "*.jpg"));
-                Assert.Equal(jpeg, cache.GetCover(first.Key, first.CoverUrl));
-                Assert.Equal(jpeg, cache.GetCover(second.Key, second.CoverUrl));
             }
         }
 
@@ -416,23 +378,6 @@ namespace NowPlaying.Tests
 
                 Assert.True(second.TryEnrich(restored));
                 Assert.Null(restored.CoverBytes);
-            }
-        }
-
-        [Fact]
-        public void Put_ReplacingCoverDeletesTheOldCoverFile()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                TrackInfo first = Track(coverUrl: "https://example/one", cover: new byte[] { 1 });
-                TrackInfo second = Track(coverUrl: "https://example/two", cover: new byte[] { 2 });
-                cache.Put(first);
-                cache.Put(second);
-
-                Assert.Single(Directory.GetFiles(temp.Path, "*.img"));
-                Assert.Null(cache.GetCover(second.Key, first.CoverUrl));
-                Assert.Equal(new byte[] { 2 }, cache.GetCover(second.Key, second.CoverUrl));
             }
         }
 

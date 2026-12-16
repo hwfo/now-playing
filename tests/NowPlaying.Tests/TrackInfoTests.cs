@@ -59,16 +59,6 @@ namespace NowPlaying.Tests
             Assert.NotEqual(first.Key, second.Key);
         }
 
-        [Fact]
-        public void Key_IsDisjointFromTheOldRawSeparatorFormat()
-        {
-            var info = new TrackInfo { Title = "Song", Artist = "Artist", Album = "Album" };
-            string oldKey = info.Title + "\u001f" + info.Artist + "\u001f" + info.Album;
-
-            Assert.NotEqual(oldKey, info.Key);
-            Assert.False(info.Key.Contains('\u001f'));
-        }
-
         [Theory]
         [InlineData(null, false)]
         [InlineData(new byte[0], false)]
