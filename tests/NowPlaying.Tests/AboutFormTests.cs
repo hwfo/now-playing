@@ -81,8 +81,20 @@ namespace NowPlaying.Tests
             using (var baseline = new AboutForm(96))
             using (var scaled = new AboutForm(simulatedDpi))
             {
-                Assert.Equal(Scaled(480, simulatedDpi), scaled.ClientSize.Width);
-                Assert.Equal(Scaled(422, simulatedDpi), scaled.ClientSize.Height);
+                // A top-level Form cannot exceed SystemInformation.MaxWindowTrackSize. On a short
+                // display the OS can clamp the scaled dialog height even though its controls were
+                // laid out at the requested scale.
+                var requestedClient = new Size(Scaled(480, simulatedDpi), Scaled(422, simulatedDpi));
+                Size maxWindow = SystemInformation.MaxWindowTrackSize;
+                int nonClientWidth = scaled.Width - scaled.ClientSize.Width;
+                int nonClientHeight = scaled.Height - scaled.ClientSize.Height;
+                var expectedClient = new Size(
+                    Math.Min(requestedClient.Width, Math.Max(0, maxWindow.Width - nonClientWidth)),
+                    Math.Min(requestedClient.Height, Math.Max(0, maxWindow.Height - nonClientHeight)));
+                bool clampedByDisplay = expectedClient != requestedClient;
+
+                Assert.Equal(expectedClient.Width, scaled.ClientSize.Width);
+                Assert.Equal(expectedClient.Height, scaled.ClientSize.Height);
                 Assert.Equal(baseline.Controls.Count, scaled.Controls.Count);
 
                 for (int i = 0; i < baseline.Controls.Count; i++)
@@ -99,8 +111,11 @@ namespace NowPlaying.Tests
                 Button close = scaled.Controls.OfType<Button>().Single();
                 Assert.Equal(new Rectangle(Scaled(354, simulatedDpi), Scaled(374, simulatedDpi),
                     Scaled(102, simulatedDpi), Scaled(34, simulatedDpi)), close.Bounds);
-                Assert.Equal(Scaled(24, simulatedDpi), scaled.ClientSize.Width - close.Right);
-                Assert.Equal(Scaled(14, simulatedDpi), scaled.ClientSize.Height - close.Bottom);
+                if (!clampedByDisplay)
+                {
+                    Assert.Equal(Scaled(24, simulatedDpi), scaled.ClientSize.Width - close.Right);
+                    Assert.Equal(Scaled(14, simulatedDpi), scaled.ClientSize.Height - close.Bottom);
+                }
             }
         }
 
