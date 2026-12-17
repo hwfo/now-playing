@@ -1323,7 +1323,7 @@ namespace NowPlaying
                 {
                     _lastInfo.Year = year;
                     _cache.Put(_lastInfo);
-                    _form.UpdateTrack(_lastInfo);
+                    _form.UpdateYear(year);
                 }
             }
             catch (OperationCanceledException)

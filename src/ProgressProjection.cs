@@ -16,6 +16,22 @@ namespace NowPlaying
                    string.Equals(info.Source, "local", StringComparison.Ordinal);
         }
 
+        // The media session reports a position that is only valid as of the timeline's
+        // LastUpdatedTime; the timeline often does not update again while a track plays. Extend
+        // that position to the moment it was read, so a poll agrees with the smooth projection
+        // instead of snapping the line back to a stale sample.
+        internal static double FromTimeline(double positionMs, double durationMs, bool isPlaying,
+            DateTime readAtUtc, DateTime lastUpdatedUtc)
+        {
+            if (!IsUsable(positionMs) || !IsUsable(durationMs) || durationMs <= 0) return 0;
+            double anchor = Clamp(positionMs / durationMs);
+            if (!isPlaying) return anchor;
+            // A session without a real timestamp must not extrapolate from year 1.
+            if (lastUpdatedUtc <= DateTime.MinValue.AddYears(1)) return anchor;
+            double elapsedMs = (readAtUtc - lastUpdatedUtc).TotalMilliseconds;
+            return Advance(anchor, durationMs, elapsedMs);
+        }
+
         internal static double Advance(double anchor, double durationMs, double elapsedMs)
         {
             // A sample that is not a number is never projected: the next poll corrects it.

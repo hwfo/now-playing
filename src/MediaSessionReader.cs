@@ -91,7 +91,8 @@ namespace NowPlaying
                         if (duration > 0)
                         {
                             info.DurationMs = duration;
-                            info.Progress = Math.Max(0, Math.Min(1, position / duration));
+                            info.Progress = ProgressProjection.FromTimeline(position, duration,
+                                info.IsPlaying, info.ReadAtUtc, timeline.LastUpdatedTime.UtcDateTime);
                         }
                     }
                     _readWarnings.ResetCategory("timeline");

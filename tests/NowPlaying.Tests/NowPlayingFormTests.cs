@@ -724,6 +724,23 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public void UpdateYear_RefreshesTheAlbumLineWithoutTouchingProgress()
+        {
+            using (var form = Card())
+            {
+                TrackInfo info = PlayingTrack();
+                info.Year = null;
+                form.UpdateTrack(info);
+                Assert.Equal("TESTING", Block(form, 162, 94).Text);
+
+                form.UpdateYear(2018);
+
+                Assert.Equal("TESTING  \u00B7  2018", Block(form, 162, 94).Text);
+                Assert.Equal(0.43, form.Controls.OfType<ProgressLine>().Single().Value, 6);
+            }
+        }
+
+        [Fact]
         public void UpdateTrack_LoadsAndClearsAlbumCover()
         {
             byte[] png;

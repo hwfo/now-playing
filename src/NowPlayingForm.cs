@@ -759,16 +759,9 @@ namespace NowPlaying
             {
                 title = string.IsNullOrWhiteSpace(_info.Title) ? "Advertisement" : _info.Title;
                 artist = string.IsNullOrWhiteSpace(_info.Artist) ? "Unknown artist" : _info.Artist;
-                album = _info.Album ?? string.Empty;
+                album = FormatAlbum(_info);
                 status = (_info.IsPlaying ? "\u25CF  PLAYING" : "\u25CF  PAUSED") +
                          (_info.Source == "api" ? "  \u00B7  API" : "  \u00B7  LOCAL");
-            }
-
-            if (_info.Year.HasValue)
-            {
-                album = string.IsNullOrWhiteSpace(album)
-                    ? _info.Year.Value.ToString()
-                    : album + "  \u00B7  " + _info.Year.Value;
             }
 
             SetText(_title, title);
@@ -820,6 +813,28 @@ namespace NowPlaying
             }
 
             UpdateActionButtons();
+        }
+
+        // A release-year lookup finishes after the track is already on the card. Refresh only the
+        // album line so the progress projection keeps its anchor instead of snapping back to the
+        // position from the poll that started the track.
+        public void UpdateYear(int? year)
+        {
+            if (_info == null || !_info.HasSession) return;
+            _info.Year = year;
+            SetText(_album, FormatAlbum(_info));
+        }
+
+        private static string FormatAlbum(TrackInfo info)
+        {
+            string album = info.Album ?? string.Empty;
+            if (info.Year.HasValue)
+            {
+                album = string.IsNullOrWhiteSpace(album)
+                    ? info.Year.Value.ToString()
+                    : album + "  \u00B7  " + info.Year.Value;
+            }
+            return album;
         }
 
         public void SetOpacity(int percent)
@@ -1014,7 +1029,16 @@ namespace NowPlaying
         // the card is hidden so that showing it again resumes from the real elapsed time.
         private void RestartProgressProjection()
         {
-            _progressAnchorUtc = DateTime.UtcNow;
+            // Anchor at the moment the sample was read (local track info carries it), so time the
+            // poll spent reaching the UI is not projected away and snapped back on the next poll.
+            DateTime nowUtc = DateTime.UtcNow;
+            DateTime sampleUtc = _info != null ? _info.ReadAtUtc : DateTime.MinValue;
+            if (sampleUtc <= DateTime.MinValue || sampleUtc > nowUtc ||
+                (nowUtc - sampleUtc).TotalSeconds > 30)
+            {
+                sampleUtc = nowUtc;
+            }
+            _progressAnchorUtc = sampleUtc;
             _progressAnchorValue = _progress.Value;
             _progressDurationMs = _info.DurationMs;
             if (Visible && ProgressProjection.Applies(_info)) _progressTimer.Start();
