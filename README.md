@@ -185,9 +185,9 @@ An unrecoverable sign-in failure (`invalid_grant`, `invalid_client` or `unauthor
 
 When the Spotify Web API is the now-playing source, the exact release date and the largest available album cover come directly from the Spotify API.
 
-With the local Windows media session (no connection, or **Local session** selected), Windows exposes the song, artist, album, and cover, but not the release year. In that mode the app queries [Deezer](https://www.deezer.com/) with the song title and artist only to find the album; it matches the album name Windows reports against the results locally, then asks Deezer for that album's release date. This can be turned off in **Settings** (`Look up release year online (Deezer)`).
+With the local Windows media session (no connection, or **Local session** selected), Windows exposes the song, artist, album, and cover, but not the release year. In that mode the app queries [Deezer](https://www.deezer.com/) with the song title and artist only to find the album; it matches the album name Windows reports against the results locally, then asks Deezer for that album's release date. If the combined title-and-artist search returns results but none match (for example when Deezer ranks the artist's other tracks above the song), it retries with the title alone and still matches the artist and album locally. This can be turned off in **Settings** (`Look up release year online (Deezer)`).
 
-Release-year results are cached in memory only: 12 hours for a hit, 15 minutes for a miss and 5 minutes for an error, with at most 256 entries. Lookups are spaced at least 1.1 seconds apart, and a lookup is cancelled when the track or source changes.
+Deezer lookup outcomes are cached in memory only: 12 hours for a hit, 15 minutes for a miss and 5 minutes for an error, with at most 256 entries. A resolved year is also stored per track in the media cache (see [Caching](#caching)), so later plays and restarts reuse it without another Deezer request. Lookups are spaced at least 1.1 seconds apart, and a lookup is cancelled when the track or source changes.
 
 ## Caching
 
@@ -206,7 +206,7 @@ Which playlists contain a track is kept in `%APPDATA%\NowPlaying\playlist-member
 
 `playlists.json` and `playlist-membership.json` are **account-scoped**: they are cleared in memory and on disk when the connection changes (new login, Disconnect, an auth failure requiring reconnect, or a scope refresh), and a cached list or scan from the old account is discarded. Because no account id is stored, changing the configured account while the app is closed (for example by editing or copying `config.json`) can show a fresh playlist cache for up to an hour after startup; in-app connection changes clear it immediately.
 
-Release-year results are cached in memory only, not in these files; see [Release year and album cover](#release-year-and-album-cover).
+Deezer lookup outcomes are cached in memory only, not in these files; resolved release years are part of the media cache. See [Release year and album cover](#release-year-and-album-cover).
 
 ## Diagnostics
 
@@ -231,7 +231,7 @@ See [PRIVACY.md](PRIVACY.md) for the full policy and the complete list of local 
 
 - Setting up Spotify talks to `accounts.spotify.com`; while connected, the Web API source sends playback, library and playlist requests to `api.spotify.com` using your access token. Covers are fetched from public HTTPS image URLs without the token (HTTPS only, redirects re-validated, 8 MiB cap).
 - In **Local session** mode now-playing metadata comes from the Windows media session and the app does not poll Spotify for playback. While an account is connected it still uses Spotify on demand to resolve local tracks (and search by title and artist when needed), read or change Liked Songs, and load or change playlists. With no connection the app makes no Spotify requests.
-- In local mode, if **Look up release year online (Deezer)** is enabled, the song title and artist are sent to `deezer.com`; the album is matched locally. Results are cached in memory only.
+- In local mode, if **Look up release year online (Deezer)** is enabled, the song title and artist are sent to `deezer.com`; the album is matched locally. Lookup outcomes are cached in memory only; a resolved year is stored per track in the media cache.
 - The Spotify Client ID and settings are stored in `%APPDATA%\NowPlaying\config.json`; the refresh token is encrypted with Windows DPAPI for your user account. **Disconnect** clears the token, Client ID and scopes; an auth failure clears the unusable refresh token but keeps the Client ID.
 - `%APPDATA%\NowPlaying` also holds `playlists.json`, `playlist-membership.json` and plain-text logs that include listening history (track titles/artists, resolved track IDs, like and playlist actions) and diagnostics. The playlist caches are cleared when the connection changes; logs are local and not uploaded.
 - `%LOCALAPPDATA%\NowPlaying\cache` (or `%APPDATA%\NowPlaying` as a fallback) holds the media cache: covers, metadata, release years and resolved Spotify track IDs. It is not account-scoped and is kept across Disconnect.

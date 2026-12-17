@@ -398,6 +398,37 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public void Put_KeepsExistingYearWhenNewFrameHasNone()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                cache.Put(Track(year: 2018));
+                cache.Put(Track());
+
+                var reloaded = new MediaCache(temp.Path);
+                var restored = Track();
+                Assert.True(reloaded.TryEnrich(restored));
+                Assert.Equal(2018, restored.Year);
+            }
+        }
+
+        [Fact]
+        public void Put_NewYearReplacesCachedYear()
+        {
+            using (var temp = new TempDirectory())
+            {
+                var cache = new MediaCache(temp.Path);
+                cache.Put(Track(year: 2018));
+                cache.Put(Track(year: 2019));
+
+                var restored = Track();
+                Assert.True(cache.TryEnrich(restored));
+                Assert.Equal(2019, restored.Year);
+            }
+        }
+
+        [Fact]
         public void Put_StoresSeparateEntriesPerTrack()
         {
             using (var temp = new TempDirectory())

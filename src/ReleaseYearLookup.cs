@@ -165,6 +165,24 @@ namespace NowPlaying
                                        Uri.EscapeDataString(BuildSearchQuery(info)) + "&limit=10";
                     string searchJson = await GetJsonAsync(searchUrl, cancellationToken);
                     string albumId = FindAlbumId(searchJson, info);
+                    if (string.IsNullOrEmpty(albumId) && HasSearchResults(searchJson))
+                    {
+                        // Deezer's relevance ranking can push the matching track out of the top
+                        // results when the title is combined with a popular artist name (for
+                        // example "1-800 bbno$" returns only the artist's other tracks). When the
+                        // combined query returned results but none matched, retry with the title
+                        // alone; the artist and album are still matched locally by FindAlbumId.
+                        string titleQuery = BuildTitleQuery(info);
+                        if (!string.IsNullOrEmpty(titleQuery) &&
+                            !string.Equals(titleQuery, BuildSearchQuery(info), StringComparison.Ordinal))
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            string titleUrl = SearchEndpoint + "?q=" +
+                                              Uri.EscapeDataString(titleQuery) + "&limit=10";
+                            string titleJson = await GetJsonAsync(titleUrl, cancellationToken);
+                            albumId = FindAlbumId(titleJson, info);
+                        }
+                    }
                     if (string.IsNullOrEmpty(albumId))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -270,10 +288,37 @@ namespace NowPlaying
         internal static string BuildSearchQuery(TrackInfo info)
         {
             if (info == null) return string.Empty;
-            string title = (info.Title ?? string.Empty).Trim();
-            if (Theme.Normalize(title).Length == 0) return string.Empty;
+            string title = BuildTitleQuery(info);
+            if (title.Length == 0) return string.Empty;
             string artist = (info.Artist ?? string.Empty).Trim();
             return artist.Length == 0 ? title : title + " " + artist;
+        }
+
+        internal static string BuildTitleQuery(TrackInfo info)
+        {
+            if (info == null) return string.Empty;
+            string title = (info.Title ?? string.Empty).Trim();
+            return Theme.Normalize(title).Length == 0 ? string.Empty : title;
+        }
+
+        private static bool HasSearchResults(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return false;
+            using (JsonDocument document = JsonDocument.Parse(json))
+            {
+                JsonElement root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("data", out JsonElement rows) ||
+                    rows.ValueKind != JsonValueKind.Array)
+                {
+                    return false;
+                }
+                foreach (JsonElement row in rows.EnumerateArray())
+                {
+                    if (row.ValueKind == JsonValueKind.Object) return true;
+                }
+                return false;
+            }
         }
 
         internal static string FindAlbumId(string json, TrackInfo info)

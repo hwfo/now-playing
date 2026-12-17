@@ -107,6 +107,37 @@ namespace NowPlaying.Tests
             Assert.Equal("https://api.deezer.com/album/64182182", requests[1].Url);
         }
 
+        [Fact]
+        public async Task LookupAsync_RetriesWithTheTitleAloneWhenTheCombinedQueryReturnsNoMatch()
+        {
+            const string CombinedResults =
+                "{\"data\":[" +
+                "{\"title\":\"ADD\",\"artist\":{\"name\":\"bbno$\"}," +
+                "\"album\":{\"id\":1,\"title\":\"bbno$\"}}," +
+                "{\"title\":\"Check\",\"artist\":{\"name\":\"bbno$\"}," +
+                "\"album\":{\"id\":2,\"title\":\"bbno$\"}}" +
+                "]}";
+            const string TitleResults =
+                "{\"data\":[{\"title\":\"1-800\",\"artist\":{\"name\":\"bbno$\"}," +
+                "\"album\":{\"id\":810624501,\"title\":\"bbno$\"}}]}";
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(CombinedResults)
+                .EnqueueJson(TitleResults)
+                .EnqueueJson("{\"title\":\"bbno$\",\"release_date\":\"2025-10-17\"}");
+
+            using (var lookup = new ReleaseYearLookup(handler, Clock()))
+            {
+                lookup.Enabled = true;
+                Assert.Equal(2025, await LookupAsync(lookup, Track("1-800", "bbno$", "bbno$")));
+            }
+
+            IReadOnlyList<RecordedRequest> requests = handler.Requests;
+            Assert.Equal(3, requests.Count);
+            Assert.Equal("1-800 bbno$", SpotifyClient.ParseQuery(requests[0].RequestUri.Query)["q"]);
+            Assert.Equal("1-800", SpotifyClient.ParseQuery(requests[1].RequestUri.Query)["q"]);
+            Assert.Equal("https://api.deezer.com/album/810624501", requests[2].Url);
+        }
+
         [Theory]
         [InlineData(null)]
         [InlineData("")]
