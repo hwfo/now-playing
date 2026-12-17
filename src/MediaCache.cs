@@ -219,12 +219,16 @@ namespace NowPlaying
                 }
 
                 string expectedCoverFile = coverBytes != null ? CoverFileName(coverBytes) : null;
+                // A frame without a year (for example a local frame captured before an earlier
+                // lookup finished) must not erase the year already learned for this track, just
+                // as a local frame without a cover does not erase the cached cover.
+                int? year = info.Year ?? (previous != null ? previous.Year : null);
                 bool metadataEqual =
                     previous != null &&
                     string.Equals(previous.Title, info.Title ?? string.Empty, StringComparison.Ordinal) &&
                     string.Equals(previous.Artist, info.Artist ?? string.Empty, StringComparison.Ordinal) &&
                     string.Equals(previous.Album, info.Album ?? string.Empty, StringComparison.Ordinal) &&
-                    previous.Year == info.Year &&
+                    previous.Year == year &&
                     string.Equals(previous.CoverUrl, coverUrl, StringComparison.Ordinal) &&
                     string.Equals(previous.SpotifyId ?? string.Empty, spotifyId, StringComparison.Ordinal);
 
@@ -261,7 +265,7 @@ namespace NowPlaying
                     Title = info.Title ?? string.Empty,
                     Artist = info.Artist ?? string.Empty,
                     Album = info.Album ?? string.Empty,
-                    Year = info.Year,
+                    Year = year,
                     CoverUrl = coverUrl,
                     SpotifyId = spotifyId,
                     CoverFile = previous == null ? null : previous.CoverFile,
