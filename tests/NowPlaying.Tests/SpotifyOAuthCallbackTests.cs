@@ -657,7 +657,7 @@ namespace NowPlaying.Tests
         {
             var config = new UserSettings
             {
-                SpotifyClientId = "client-id",
+                SpotifyClientId = SpotifyClient.ClientId,
                 GrantedScopes = "user-read-currently-playing"
             };
             config.SetRefreshToken("existing-refresh-token");
@@ -668,13 +668,13 @@ namespace NowPlaying.Tests
             using (var client = new SpotifyClient(config, null, handler, clock))
             {
                 InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
-                    () => client.CompleteLoginAsync("client-id", "code-123", "verifier-456"));
+                    () => client.CompleteLoginAsync("code-123", "verifier-456"));
 
                 Assert.Contains("refresh token", error.Message);
                 Assert.DoesNotContain("code-123", error.Message);
                 Assert.DoesNotContain("verifier-456", error.Message);
                 Assert.Equal("existing-refresh-token", config.GetRefreshToken());
-                Assert.Equal("client-id", config.SpotifyClientId);
+                Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                 Assert.True(client.IsConnected);
             }
 
@@ -686,7 +686,7 @@ namespace NowPlaying.Tests
             Assert.Equal("authorization_code", form["grant_type"]);
             Assert.Equal("code-123", form["code"]);
             Assert.Equal("verifier-456", form["code_verifier"]);
-            Assert.Equal("client-id", form["client_id"]);
+            Assert.Equal(SpotifyClient.ClientId, form["client_id"]);
             Assert.Equal(SpotifyClient.RedirectUri, form["redirect_uri"]);
         }
     }

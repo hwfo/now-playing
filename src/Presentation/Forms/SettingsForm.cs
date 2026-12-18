@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -31,7 +30,7 @@ namespace NowPlaying.Presentation.Forms
         private readonly Action _onChanged;
         private readonly Action<int> _onOpacityPreview;
         private readonly Func<DialogResult> _saveFailurePrompt;
-        private readonly Func<string, Task<bool>> _connectAsync;
+        private readonly Func<Task<bool>> _connectAsync;
         private readonly Func<string, bool> _copyToClipboard;
         private readonly Func<bool> _readStartup;
         private readonly Action<bool> _writeStartup;
@@ -66,7 +65,7 @@ namespace NowPlaying.Presentation.Forms
         // StartupManager and the app's own config path.
         internal SettingsForm(UserSettings config, SpotifyClient spotify, Action onChanged,
             Action<int> onOpacityPreview, int simulatedDpi, Func<DialogResult> saveFailurePrompt = null,
-            Func<string, Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
+            Func<Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
             Func<bool> readStartup = null, Action<bool> writeStartup = null,
             Action<string> connectFailurePrompt = null)
         {
@@ -76,7 +75,7 @@ namespace NowPlaying.Presentation.Forms
             _onChanged = onChanged;
             _onOpacityPreview = onOpacityPreview;
             _saveFailurePrompt = saveFailurePrompt;
-            _connectAsync = connectAsync ?? (clientId => _spotify.ConnectAsync(clientId));
+            _connectAsync = connectAsync ?? _spotify.ConnectAsync;
             _copyToClipboard = clipboardWriter ?? DefaultCopyToClipboard;
             _readStartup = readStartup ?? StartupManager.IsEnabled;
             _writeStartup = writeStartup ?? StartupManager.SetEnabled;
@@ -109,35 +108,9 @@ namespace NowPlaying.Presentation.Forms
                 "It also adds exact release years, high-resolution covers, Liked Songs and playlist editing.",
                 Theme.SmallFont, Theme.Muted, 20, 130, 520, 40);
 
-            var dashboardLink = new LinkLabel
-            {
-                Text = "Open Spotify Developer Dashboard \u2197",
-                Location = new Point(20, 174),
-                Size = new Size(300, 20),
-                Font = Theme.SmallFont,
-                LinkColor = Theme.Accent,
-                ActiveLinkColor = Color.White,
-                VisitedLinkColor = Theme.Accent,
-                BackColor = Color.Transparent
-            };
-            dashboardLink.LinkClicked += delegate
-            {
-                try
-                {
-                    Process.Start(new ProcessStartInfo("https://developer.spotify.com/dashboard")
-                    {
-                        UseShellExecute = true
-                    });
-                }
-                catch (Exception ex)
-                {
-                    Log.Error(ex, "Could not open the Spotify developer dashboard");
-                    MessageBox.Show(this, "Could not open the browser.\n\n" + ex.Message,
-                        "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            };
-
-            var redirectLabel = MakeLabel("Redirect URI \u2014 add this to your Spotify app:", Theme.SmallFont,
+            var signInHint = MakeLabel("Sign in with your own Spotify account.", Theme.SmallFont,
+                Theme.Muted, 20, 174, 520, 20);
+            var redirectLabel = MakeLabel("Application redirect URI:", Theme.SmallFont,
                 Theme.Text, 20, 202, 420, 20);
             var redirectBox = new TextBox
             {
@@ -154,10 +127,12 @@ namespace NowPlaying.Presentation.Forms
             copyButton.Location = new Point(454, 222);
             copyButton.Click += delegate { CopyRedirectUri(); };
 
-            var clientLabel = MakeLabel("Client ID:", Theme.SmallFont, Theme.Text, 20, 260, 100, 20);
+            var clientLabel = MakeLabel("Application Client ID:", Theme.SmallFont, Theme.Text, 20, 260, 220, 20);
             _clientId = new TextBox
             {
-                Text = config.SpotifyClientId ?? string.Empty,
+                Text = SpotifyClient.ClientId,
+                AccessibleName = "Spotify application Client ID",
+                ReadOnly = true,
                 Location = new Point(20, 282),
                 Size = new Size(520, 24),
                 BorderStyle = BorderStyle.FixedSingle,
@@ -172,7 +147,7 @@ namespace NowPlaying.Presentation.Forms
 
             _disconnect = MakeButton("Disconnect", 110, false);
             _disconnect.Location = new Point(162, 322);
-            _disconnect.Enabled = _spotify.IsConnected;
+            _disconnect.Enabled = _spotify.IsConnected || _spotify.HasIncompatibleConnection;
             _disconnect.Click += DisconnectClicked;
 
             ConnectionUiState initialStatus = DescribeConnectionUi(_spotify.ReconnectRequired,
@@ -276,7 +251,7 @@ namespace NowPlaying.Presentation.Forms
             Controls.Add(separatorOne);
             Controls.Add(spotifyHeading);
             Controls.Add(description);
-            Controls.Add(dashboardLink);
+            Controls.Add(signInHint);
             Controls.Add(redirectLabel);
             Controls.Add(redirectBox);
             Controls.Add(copyButton);
@@ -339,20 +314,6 @@ namespace NowPlaying.Presentation.Forms
         {
             _config.UseAlbumArtTrayIcon = _artCheck.Checked;
             _config.LookUpReleaseYear = _yearCheck.Checked;
-            // A client ID typed while a connection is still stored cannot be applied on its own:
-            // the saved refresh token belongs to the old client ID. Only a disconnected state (no
-            // refresh token) may adopt the typed ID as a convenience for the next login; Disconnect
-            // clears it together with the token, so closing cannot reseed a stale value.
-            string typedClientId = _clientId.Text.Trim();
-            if (ShouldPersistTypedClientId(_config.RefreshTokenProtected, typedClientId,
-                    _config.SpotifyClientId))
-            {
-                _config.SpotifyClientId = typedClientId;
-            }
-            else
-            {
-                _clientId.Text = _config.SpotifyClientId ?? string.Empty;
-            }
             var source = _sourcePicker.SelectedIndex;
             if (source >= 0 && source < SourceOrder.Length) _config.PreferredSource = SourceOrder[source];
             return _config.TrySave();
@@ -431,10 +392,8 @@ namespace NowPlaying.Presentation.Forms
 
             try
             {
-                bool connected = await _connectAsync(_clientId.Text.Trim());
+                bool connected = await _connectAsync();
                 if (!connected) Log.Error("Spotify login did not complete");
-                if (IsDisposed || _shutdownClose) return;
-                if (connected) _clientId.Text = _config.SpotifyClientId ?? string.Empty;
             }
             catch (OperationCanceledException) when (_shutdownClose || IsDisposed)
             {
@@ -489,7 +448,6 @@ namespace NowPlaying.Presentation.Forms
                 RefreshConnectionUi();
                 return false;
             }
-            _clientId.Text = _config.SpotifyClientId ?? string.Empty;
             RefreshConnectionUi();
             return true;
         }
@@ -592,12 +550,6 @@ namespace NowPlaying.Presentation.Forms
         private void ApplyConnectionEvent()
         {
             if (_shutdownClose || IsDisposed || Disposing || _initializing || _connecting) return;
-            if (ShouldClearClientId(_spotify.IsConnected, _spotify.ReconnectRequired))
-            {
-                // Disconnect clears the stored client ID/token; mirror that in the text box so a
-                // later close cannot write the old ID back into the config with an empty token.
-                _clientId.Text = _config.SpotifyClientId ?? string.Empty;
-            }
             RefreshConnectionUi();
         }
 
@@ -617,7 +569,7 @@ namespace NowPlaying.Presentation.Forms
             if (!_initializing && !_connecting)
             {
                 _connect.Enabled = true;
-                _disconnect.Enabled = state.DisconnectEnabled;
+                _disconnect.Enabled = state.DisconnectEnabled || _spotify.HasIncompatibleConnection;
                 _clientId.Enabled = true;
                 _sourcePicker.Enabled = true;
             }
@@ -696,7 +648,7 @@ namespace NowPlaying.Presentation.Forms
             string reason = reconnectReason ?? string.Empty;
             if (reason.IndexOf("client ID", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                return "Reconnect required \u00B7 check Client ID";
+                return "Reconnect required \u00B7 app rejected";
             }
             if (reason.IndexOf("expired", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 reason.IndexOf("revoked", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -704,23 +656,6 @@ namespace NowPlaying.Presentation.Forms
                 return "Reconnect required \u00B7 login expired";
             }
             return "Reconnect required.";
-        }
-
-        // A disconnected state with no reconnect-required flag owns no stored client ID, so the
-        // text box may be reset to the config (empty after Disconnect) without losing an edit.
-        internal static bool ShouldClearClientId(bool connected, bool reconnectRequired)
-        {
-            return !connected && !reconnectRequired;
-        }
-
-        // A typed client ID is only safe to persist when no refresh token is stored (nothing to
-        // mismatch) or it matches the stored ID. Otherwise the saved token would belong to a
-        // different client, so the edit is discarded and the dialog returns to the stored ID.
-        internal static bool ShouldPersistTypedClientId(string storedRefreshTokenProtected,
-            string typedClientId, string storedClientId)
-        {
-            return string.IsNullOrEmpty(storedRefreshTokenProtected) ||
-                   string.Equals(typedClientId, storedClientId, StringComparison.Ordinal);
         }
 
         private static Label MakeLabel(string text, Font font, Color color,

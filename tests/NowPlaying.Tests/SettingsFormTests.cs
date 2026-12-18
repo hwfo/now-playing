@@ -17,6 +17,10 @@ using WinFormsApplication = System.Windows.Forms.Application;
 
 namespace NowPlaying.Tests
 {
+    /// <summary>
+    /// Covers Settings state and persistence without a real browser, registry, or Spotify account.
+    /// Token exchange and OAuth callback behavior are tested separately.
+    /// </summary>
     public sealed class SettingsFormTests
     {
         private const string FullScopes =
@@ -38,11 +42,11 @@ namespace NowPlaying.Tests
             return "{\"error\":\"" + errorCode + "\",\"error_description\":\"test\"}";
         }
 
-        private static UserSettings ConnectedConfig(string path, string clientId = "client-id",
+        private static UserSettings ConnectedConfig(string path,
             string refreshToken = "refresh-token", string scopes = FullScopes)
         {
             UserSettings config = TestSettingsFile.Load(path);
-            config.SpotifyClientId = clientId;
+            config.SpotifyClientId = SpotifyClient.ClientId;
             config.GrantedScopes = scopes;
             config.SetRefreshToken(refreshToken);
             return config;
@@ -61,7 +65,7 @@ namespace NowPlaying.Tests
 
         private static TextBox ClientIdBox(SettingsForm form)
         {
-            return form.Controls.OfType<TextBox>().Single(box => !box.ReadOnly);
+            return form.Controls.OfType<TextBox>().Single(box => box.AccessibleName == "Spotify application Client ID");
         }
 
         private static Label StatusLabel(SettingsForm form)
@@ -257,17 +261,15 @@ namespace NowPlaying.Tests
                         .Single(check => check.Text.IndexOf("album art", StringComparison.OrdinalIgnoreCase) >= 0);
                     DarkCheckBox year = form.Controls.OfType<DarkCheckBox>()
                         .Single(check => check.Text.IndexOf("release year", StringComparison.OrdinalIgnoreCase) >= 0);
-                    TextBox clientId = form.Controls.OfType<TextBox>().Single(box => !box.ReadOnly);
                     art.Checked = false;
                     year.Checked = false;
-                    clientId.Text = "  client-id  ";
 
                     Assert.True(form.TryPersistSettings());
                 }
 
                 ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
-                Assert.Equal("client-id", reloaded.Config.SpotifyClientId);
+                Assert.Equal("old-client", reloaded.Config.SpotifyClientId);
                 Assert.False(reloaded.Config.UseAlbumArtTrayIcon);
                 Assert.False(reloaded.Config.LookUpReleaseYear);
             }
@@ -370,7 +372,7 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal("client-id", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
 
                     // A background token refresh is rejected: the client clears the unusable token
                     // and raises ConnectionChanged, which the open dialog must reflect.
@@ -381,12 +383,12 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Warning, StatusColor(form));
                     Assert.Equal("Reconnect Spotify", ConnectButton(form).Text);
                     Assert.False(DisconnectButton(form).Enabled);
-                    Assert.Equal("client-id", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal(client.ReconnectReason, StatusLabel(form).AccessibleDescription);
                     Assert.DoesNotContain("Not connected", StatusText(form));
 
                     // Reconnecting clears the auth-failure state and restores the connected UI.
-                    await client.CompleteLoginAsync("client-id", "code-123", "verifier-456");
+                    await client.CompleteLoginAsync("code-123", "verifier-456");
                     Assert.False(client.ReconnectRequired);
                     Assert.True(client.IsConnected);
 
@@ -394,7 +396,7 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal("client-id", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal(string.Empty, StatusLabel(form).AccessibleDescription);
                     Assert.Equal(2, handler.Requests.Count); // failed refresh, token exchange
                 }
@@ -419,11 +421,11 @@ namespace NowPlaying.Tests
                     {
                         SettingsForm form = host.Form;
 
-                        Assert.Equal("Reconnect required \u00B7 check Client ID", StatusText(form));
+                        Assert.Equal("Reconnect required \u00B7 app rejected", StatusText(form));
                         Assert.Equal(Theme.Warning, StatusColor(form));
                         Assert.Equal("Reconnect Spotify", ConnectButton(form).Text);
                         Assert.False(DisconnectButton(form).Enabled);
-                        Assert.Equal("client-id", ClientIdBox(form).Text);
+                        Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                         Assert.Equal(client.ReconnectReason, StatusLabel(form).AccessibleDescription);
                     }
                 }
@@ -440,9 +442,9 @@ namespace NowPlaying.Tests
                 var handler = new StubHttpMessageHandler().EnqueueJson(LoginTokenJson);
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client,
-                    connectAsync: async delegate(string clientId)
+                    connectAsync: async delegate
                     {
-                        await client.CompleteLoginAsync(clientId, "code-123", "verifier-456");
+                        await client.CompleteLoginAsync("code-123", "verifier-456");
                         return true;
                     }))
                 {
@@ -451,16 +453,16 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Muted, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.False(DisconnectButton(form).Enabled);
-                    ClientIdBox(form).Text = "  new-client  ";
+
 
                     await form.RunConnectAsync();
 
                     Assert.True(client.IsConnected);
                     Assert.False(client.NeedsReconnect);
-                    Assert.Equal("new-client", config.SpotifyClientId);
+                    Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("rotated-refresh", config.GetRefreshToken());
                     Assert.Equal(FullScopes, config.GrantedScopes);
-                    Assert.Equal("new-client", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Connected \u00B7 web + phone", StatusText(form));
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
@@ -488,10 +490,10 @@ namespace NowPlaying.Tests
                     var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                     using (var host = new SettingsHost(config, 96, spotify: client,
-                        connectAsync: delegate(string clientId) { return pending.Task; }))
+                        connectAsync: delegate { return pending.Task; }))
                     {
                         SettingsForm form = host.Form;
-                        ClientIdBox(form).Text = "client-id";
+
                         Task connect = form.RunConnectAsync();
 
                         Assert.False(ConnectButton(form).Enabled);
@@ -541,7 +543,7 @@ namespace NowPlaying.Tests
                 var handler = new StubHttpMessageHandler();
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client,
-                    connectAsync: delegate(string clientId)
+                    connectAsync: delegate
                     {
                         throw new InvalidOperationException("Login was cancelled.");
                     }))
@@ -553,13 +555,13 @@ namespace NowPlaying.Tests
 
                     // The old connection is still active. The dialog must not claim "Not connected."
                     Assert.True(client.IsConnected);
-                    Assert.Equal("client-id", config.SpotifyClientId);
+                    Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("refresh-token", config.GetRefreshToken());
                     Assert.Equal("Connected \u00B7 web + phone", StatusText(form));
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal("client-id", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Login was cancelled.", Assert.Single(host.FailurePrompts));
                     Assert.Empty(handler.Requests);
                 }
@@ -575,7 +577,7 @@ namespace NowPlaying.Tests
                 UserSettings config = ConnectedConfig(path, scopes: "user-read-currently-playing");
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client,
-                    connectAsync: delegate(string clientId)
+                    connectAsync: delegate
                     {
                         throw new InvalidOperationException("Could not open your web browser for Spotify login.");
                     }))
@@ -592,7 +594,7 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Warning, StatusColor(form));
                     Assert.Equal("Reconnect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal("client-id", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Could not open your web browser for Spotify login.",
                         Assert.Single(host.FailurePrompts));
                 }
@@ -615,7 +617,7 @@ namespace NowPlaying.Tests
                     string reason = client.ReconnectReason;
 
                     using (var host = new SettingsHost(config, 96, spotify: client,
-                        connectAsync: delegate(string clientId)
+                        connectAsync: delegate
                         {
                             throw new InvalidOperationException("The login window was closed.");
                         }))
@@ -631,7 +633,7 @@ namespace NowPlaying.Tests
                         Assert.Equal(Theme.Warning, StatusColor(form));
                         Assert.Equal("Reconnect Spotify", ConnectButton(form).Text);
                         Assert.False(DisconnectButton(form).Enabled);
-                        Assert.Equal("client-id", ClientIdBox(form).Text);
+                        Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                         string detail = Assert.Single(host.FailurePrompts);
                         Assert.Contains("The login window was closed.", detail);
                         Assert.Contains(reason, detail);
@@ -641,7 +643,7 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public async Task FailedConnect_WhileDisconnected_KeepsTypedClientIdAndShowsNotConnected()
+        public async Task FailedConnect_WhileDisconnected_LeavesConnectionEmptyAndShowsNotConnected()
         {
             using (var temp = new TempDirectory())
             {
@@ -649,14 +651,12 @@ namespace NowPlaying.Tests
                 UserSettings config = TestSettingsFile.Load(path);
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client,
-                    connectAsync: delegate(string clientId)
+                    connectAsync: delegate
                     {
-                        throw new InvalidOperationException("Paste the Client ID from your Spotify app.");
+                        throw new InvalidOperationException("Login was cancelled.");
                     }))
                 {
                     SettingsForm form = host.Form;
-                    ClientIdBox(form).Text = "typed-client";
-
                     await form.RunConnectAsync();
 
                     Assert.False(client.IsConnected);
@@ -664,21 +664,18 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Muted, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.False(DisconnectButton(form).Enabled);
-                    Assert.Equal("typed-client", ClientIdBox(form).Text); // the edit is preserved
-                    Assert.Equal("Paste the Client ID from your Spotify app.",
-                        Assert.Single(host.FailurePrompts));
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
+                    Assert.Equal("Login was cancelled.", Assert.Single(host.FailurePrompts));
 
-                    // With no stored token there is nothing for the typed ID to mismatch, so closing
-                    // keeps it as a convenience for the next attempt.
                     Assert.True(form.TryPersistSettings());
-                    Assert.Equal("typed-client", config.SpotifyClientId);
+                    Assert.Equal(string.Empty, config.SpotifyClientId);
                     Assert.Null(config.GetRefreshToken());
                 }
             }
         }
 
         [Fact]
-        public void ApplyDisconnect_ClearsClientIdStatusAndCloseDoesNotReseedIt()
+        public void ApplyDisconnect_ClearsCredentialsButKeepsTheApplicationClientIdVisible()
         {
             using (var temp = new TempDirectory())
             {
@@ -689,7 +686,7 @@ namespace NowPlaying.Tests
                 {
                     SettingsForm form = host.Form;
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal("client-id", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
 
                     Assert.True(form.ApplyDisconnect());
 
@@ -698,7 +695,7 @@ namespace NowPlaying.Tests
                     Assert.Equal(string.Empty, config.SpotifyClientId);
                     Assert.Null(config.GetRefreshToken());
                     Assert.True(string.IsNullOrEmpty(config.GrantedScopes));
-                    Assert.Equal(string.Empty, ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.Equal("Not connected.", StatusText(form));
                     Assert.Equal(Theme.Muted, StatusColor(form));
@@ -736,9 +733,9 @@ namespace NowPlaying.Tests
                     Assert.False(form.ApplyDisconnect());
 
                     Assert.True(client.IsConnected);
-                    Assert.Equal("client-id", config.SpotifyClientId);
+                    Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("refresh-token", config.GetRefreshToken());
-                    Assert.Equal("client-id", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Connected \u00B7 web + phone", StatusText(form));
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
@@ -748,7 +745,7 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void TryPersistSettings_WhileConnected_DoesNotReplaceClientIdWithAnUnlinkedEdit()
+        public void TryPersistSettings_DisplaysAReadOnlyClientIdAndKeepsExistingCredentials()
         {
             using (var temp = new TempDirectory())
             {
@@ -758,19 +755,17 @@ namespace NowPlaying.Tests
                 using (var host = new SettingsHost(config, 96, spotify: client))
                 {
                     SettingsForm form = host.Form;
-                    ClientIdBox(form).Text = "different-client";
+                    Assert.True(ClientIdBox(form).ReadOnly);
 
                     Assert.True(form.TryPersistSettings());
 
-                    // The stored refresh token belongs to the stored client ID; persisting the edit
-                    // would pair the old token with a different app.
-                    Assert.Equal("client-id", config.SpotifyClientId);
+                    Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("refresh-token", config.GetRefreshToken());
-                    Assert.Equal("client-id", ClientIdBox(form).Text);
+                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                 }
 
                 ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
-                Assert.Equal("client-id", reloaded.Config.SpotifyClientId);
+                Assert.Equal(SpotifyClient.ClientId, reloaded.Config.SpotifyClientId);
                 Assert.Equal("refresh-token", reloaded.Config.GetRefreshToken());
             }
         }
@@ -788,17 +783,17 @@ namespace NowPlaying.Tests
                     var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     using (var client = new SpotifyClient(config, null, handler, Clock()))
                     using (var host = new SettingsHost(config, 96, spotify: client,
-                        connectAsync: async delegate(string clientId)
+                        connectAsync: async delegate
                         {
                             if (!await pending.Task) return false;
-                            await client.CompleteLoginAsync(clientId, "code-123", "verifier-456");
+                            await client.CompleteLoginAsync("code-123", "verifier-456");
                             return true;
                         }))
                     {
                         int events = 0;
                         client.ConnectionChanged += delegate { events++; };
                         SettingsForm form = host.Form;
-                        ClientIdBox(form).Text = "late-client";
+
                         Task connect = form.RunConnectAsync();
                         Assert.False(ConnectButton(form).Enabled);
 
@@ -810,7 +805,7 @@ namespace NowPlaying.Tests
                         // The client finishes the login and raises the connection change that the tray
                         // context subscribes to even though the dialog is gone.
                         Assert.True(client.IsConnected);
-                        Assert.Equal("late-client", config.SpotifyClientId);
+                        Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                         Assert.Equal("rotated-refresh", config.GetRefreshToken());
                         Assert.Equal(1, events);
                         Assert.Single(handler.Requests);
@@ -974,10 +969,10 @@ namespace NowPlaying.Tests
                     var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                     using (var host = new SettingsHost(config, 96, spotify: client,
-                        connectAsync: delegate(string clientId) { return pending.Task; }))
+                        connectAsync: delegate { return pending.Task; }))
                     {
                         SettingsForm form = host.Form;
-                        ClientIdBox(form).Text = "client-id";
+
                         Task connect = form.RunConnectAsync();
                         Assert.False(ConnectButton(form).Enabled);
                         string waitingStatus = StatusText(form);
@@ -1041,7 +1036,7 @@ namespace NowPlaying.Tests
 
             public SettingsHost(UserSettings config, int simulatedDpi,
                 Func<DialogResult> saveFailurePrompt = null, SpotifyClient spotify = null,
-                Func<string, Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
+                Func<Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
                 bool startupEnabled = false, Action<int> onOpacityPreview = null,
                 Action<string> connectFailurePrompt = null)
             {

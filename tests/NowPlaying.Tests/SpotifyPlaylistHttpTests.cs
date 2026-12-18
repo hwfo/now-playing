@@ -23,7 +23,7 @@ namespace NowPlaying.Tests
         {
             var config = new UserSettings
             {
-                SpotifyClientId = "client-id",
+                SpotifyClientId = SpotifyClient.ClientId,
                 GrantedScopes = "playlist-read-private playlist-modify-public playlist-modify-private"
             };
             config.SetRefreshToken("refresh-token");

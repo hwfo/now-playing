@@ -31,11 +31,11 @@ namespace NowPlaying.Tests
             return new StubTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         }
 
-        private static UserSettings ConfigAt(string path, string clientId = "client-id",
+        private static UserSettings ConfigAt(string path, string clientId = null,
             string refreshToken = "old-refresh", string scopes = "old-scope")
         {
             UserSettings config = TestSettingsFile.Load(path);
-            config.SpotifyClientId = clientId;
+            config.SpotifyClientId = clientId ?? SpotifyClient.ClientId;
             config.GrantedScopes = scopes;
             config.SetRefreshToken(refreshToken);
             return config;
@@ -48,19 +48,19 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path); // target is a directory, so saving fails
-                UserSettings config = ConfigAt(path, "old-client", "old-refresh", "old-scope");
+                UserSettings config = ConfigAt(path);
                 var handler = new StubHttpMessageHandler().EnqueueJson(RotatedTokenJson);
 
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
                 {
                     InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
-                        () => client.CompleteLoginAsync("new-client", "code-123", "verifier-456"));
+                        () => client.CompleteLoginAsync("code-123", "verifier-456"));
 
                     Assert.Contains("settings", error.Message);
                     Assert.DoesNotContain("rotated-refresh", error.Message);
                     Assert.DoesNotContain("code-123", error.Message);
                     Assert.DoesNotContain("verifier-456", error.Message);
-                    Assert.Equal("old-client", config.SpotifyClientId);
+                    Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("old-refresh", config.GetRefreshToken());
                     Assert.Equal("old-scope", config.GrantedScopes);
                     Assert.True(client.IsConnected);
@@ -72,7 +72,7 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public async Task CompleteLoginAsync_WhenSaveSucceeds_PersistsTheNewConnection()
+        public async Task CompleteLoginAsync_ReplacesCredentialsIssuedToADifferentSpotifyApp()
         {
             using (var temp = new TempDirectory())
             {
@@ -82,17 +82,24 @@ namespace NowPlaying.Tests
 
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
                 {
-                    await client.CompleteLoginAsync("new-client", "code-123", "verifier-456");
+                    Assert.False(client.IsConnected);
+                    Assert.True(client.ReconnectRequired);
+                    Assert.Contains("different app", client.ReconnectReason);
+                    Assert.Null(await client.GetNowPlayingAsync());
+                    Assert.Empty(handler.Requests);
 
-                    Assert.Equal("new-client", config.SpotifyClientId);
+                    await client.CompleteLoginAsync("code-123", "verifier-456");
+
+                    Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("rotated-refresh", config.GetRefreshToken());
                     Assert.Equal(TokenScope, config.GrantedScopes);
                     Assert.True(client.IsConnected);
+                    Assert.False(client.ReconnectRequired);
                 }
 
                 ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
-                Assert.Equal("new-client", reloaded.Config.SpotifyClientId);
+                Assert.Equal(SpotifyClient.ClientId, reloaded.Config.SpotifyClientId);
                 Assert.Equal("rotated-refresh", reloaded.Config.GetRefreshToken());
                 Assert.Equal(TokenScope, reloaded.Config.GrantedScopes);
             }
@@ -139,7 +146,7 @@ namespace NowPlaying.Tests
                     Assert.False(client.Disconnect());
 
                     Assert.True(client.IsConnected);
-                    Assert.Equal("client-id", config.SpotifyClientId);
+                    Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("old-refresh", config.GetRefreshToken());
                     Assert.Equal("old-scope", config.GrantedScopes);
                 }

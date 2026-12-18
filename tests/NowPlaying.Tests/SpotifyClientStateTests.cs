@@ -12,7 +12,7 @@ namespace NowPlaying.Tests
         {
             return new UserSettings
             {
-                SpotifyClientId = "client-id",
+                SpotifyClientId = SpotifyClient.ClientId,
                 RefreshTokenProtected = "protected-token",
                 GrantedScopes = scopes
             };
@@ -87,7 +87,7 @@ namespace NowPlaying.Tests
         {
             var disconnected = new UserSettings
             {
-                SpotifyClientId = "client-id",
+                SpotifyClientId = SpotifyClient.ClientId,
                 GrantedScopes = "user-modify-playback-state user-library-read user-library-modify " +
                     "playlist-read-private playlist-modify-public playlist-modify-private"
             };
@@ -123,7 +123,7 @@ namespace NowPlaying.Tests
                 string path = Path.Combine(temp.Path, "config.json");
                 var config = new UserSettings(path)
                 {
-                    SpotifyClientId = "client-id",
+                    SpotifyClientId = SpotifyClient.ClientId,
                     RefreshTokenProtected = "protected-token",
                     GrantedScopes = "user-modify-playback-state user-library-read user-library-modify " +
                         "playlist-read-private playlist-modify-public playlist-modify-private"

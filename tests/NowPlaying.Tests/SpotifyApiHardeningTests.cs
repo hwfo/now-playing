@@ -29,7 +29,7 @@ namespace NowPlaying.Tests
         {
             var config = new UserSettings
             {
-                SpotifyClientId = "client-id",
+                SpotifyClientId = SpotifyClient.ClientId,
                 GrantedScopes =
                     "user-read-currently-playing user-read-playback-state user-read-private " +
                     "user-library-read user-library-modify playlist-read-private " +

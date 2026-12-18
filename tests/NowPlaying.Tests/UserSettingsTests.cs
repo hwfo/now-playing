@@ -52,7 +52,10 @@ namespace NowPlaying.Tests
                 {
                   "Opacity": 35,
                   "Runtime:Playback:ApiVisibleIntervalMs": 1,
-                  "Preferences:UseAlbumArtTrayIcon": false
+                  "Preferences:UseAlbumArtTrayIcon": false,
+                  "SpotifyClientId": "legacy-app-id",
+                  "SpotifyOAuth:ClientId": "other-app-id",
+                  "SpotifyOAuth:RedirectUri": "https://example.invalid/callback"
                 }
                 """);
 
@@ -63,6 +66,9 @@ namespace NowPlaying.Tests
             Assert.Equal(35, config.Opacity);
             Assert.True(config.UseAlbumArtTrayIcon);
             Assert.Equal("5000", configuration["Runtime:Playback:ApiVisibleIntervalMs"]);
+            Assert.Equal("legacy-app-id", config.SpotifyClientId);
+            Assert.Equal(SpotifyOAuthOptions.Defaults.ClientId, configuration["SpotifyOAuth:ClientId"]);
+            Assert.Equal(SpotifyOAuthOptions.Defaults.RedirectUri, configuration["SpotifyOAuth:RedirectUri"]);
         }
 
         [Fact]
@@ -91,12 +97,15 @@ namespace NowPlaying.Tests
         [InlineData("Runtime:Logging:ThrottleInterval", "01:00:01", "ThrottleInterval")]
         [InlineData("Runtime:Theme:Colors:Background", "not a color", "Background")]
         [InlineData("Runtime:Theme:Fonts:IconFont:Size", "0", "Size")]
+        [InlineData("SpotifyOAuth:ClientId", "not-an-app-id", "ClientId")]
+        [InlineData("SpotifyOAuth:RedirectUri", "http://127.0.0.1:8766/callback", "RedirectUri")]
         public async Task ValidateOnStart_RejectsInvalidRuntimeSections(string key, string value, string member)
         {
             using var temp = new TempDirectory();
             using var invalid = new ConfigurationManager { [key] = value };
             using var services = new ServiceCollection()
                 .AddNowPlaying(temp.File("config.json"))
+                .Configure<SpotifyOAuthOptions>(options => invalid.GetSection("SpotifyOAuth").Bind(options))
                 .Configure<RuntimeOptions.SpotifyOptions>(options => invalid.GetSection("Runtime:Spotify").Bind(options))
                 .Configure<RuntimeOptions.PlaybackOptions>(options => invalid.GetSection("Runtime:Playback").Bind(options))
                 .Configure<RuntimeOptions.LoggingOptions>(options => invalid.GetSection("Runtime:Logging").Bind(options))
