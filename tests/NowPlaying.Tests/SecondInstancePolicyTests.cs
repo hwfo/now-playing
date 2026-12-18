@@ -1,4 +1,6 @@
 using Xunit;
+using NowPlaying.Application.Startup;
+using NowPlaying.Hosting;
 
 namespace NowPlaying.Tests
 {

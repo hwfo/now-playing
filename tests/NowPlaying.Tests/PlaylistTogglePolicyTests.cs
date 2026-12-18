@@ -1,4 +1,6 @@
 using Xunit;
+using NowPlaying.Application.Playlists;
+using NowPlaying.Core;
 
 namespace NowPlaying.Tests
 {

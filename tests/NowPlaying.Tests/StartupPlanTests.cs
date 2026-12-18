@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using System.IO;
 using Xunit;
+using NowPlaying.Properties;
+using NowPlaying.Presentation.Tray;
+using NowPlaying.Models;
 
 namespace NowPlaying.Tests
 {
@@ -15,7 +18,7 @@ namespace NowPlaying.Tests
         {
             var config = new AppConfig { FirstRunDone = false, PinWindow = pinned };
 
-            TrayAppContext.StartupPlan plan = TrayAppContext.PlanStartup(config, showOnStart);
+            StartupPlan plan = TrayAppContext.PlanStartup(config, showOnStart);
 
             Assert.True(plan.ShowCard);
             Assert.True(plan.MarkFirstRunDone);
@@ -135,7 +138,7 @@ namespace NowPlaying.Tests
         {
             var config = new AppConfig { FirstRunDone = false, PinWindow = pinned };
 
-            TrayAppContext.StartupPlan plan =
+            StartupPlan plan =
                 TrayAppContext.PlanStartup(config, showOnStart, allowFirstRun: false);
 
             Assert.Equal(expectedShow, plan.ShowCard);

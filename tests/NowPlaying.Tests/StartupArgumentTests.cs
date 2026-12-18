@@ -1,5 +1,6 @@
 using System.IO;
 using Xunit;
+using NowPlaying.Application.Startup;
 
 namespace NowPlaying.Tests
 {

@@ -4,6 +4,8 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Xunit;
+using NowPlaying.Infrastructure.Spotify;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Tests
 {

@@ -3,6 +3,8 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using Xunit;
+using NowPlaying.Presentation.Forms;
+using WinFormsApplication = System.Windows.Forms.Application;
 
 namespace NowPlaying.Tests
 {
@@ -35,7 +37,7 @@ namespace NowPlaying.Tests
         {
             using (var form = new AboutForm())
             {
-                string expected = AboutForm.VersionLine(Application.ProductVersion);
+                string expected = AboutForm.VersionLine(WinFormsApplication.ProductVersion);
 
                 Assert.Contains(form.Controls.OfType<Label>(),
                     label => label.Text == expected);

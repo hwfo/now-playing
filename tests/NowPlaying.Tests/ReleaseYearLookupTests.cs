@@ -1,6 +1,8 @@
 using System;
 using System.Threading.Tasks;
 using Xunit;
+using NowPlaying.Core;
+using NowPlaying.Infrastructure.Media;
 
 namespace NowPlaying.Tests
 {

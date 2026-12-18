@@ -9,6 +9,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using NowPlaying.Infrastructure.Spotify;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Tests
 {

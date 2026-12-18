@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Xunit;
+using NowPlaying.Core;
+using NowPlaying.Infrastructure.Spotify;
+using NowPlaying.Infrastructure.Storage;
+using NowPlaying.Presentation.Tray;
+using NowPlaying.Properties;
+using NowPlaying.Models;
 
 namespace NowPlaying.Tests
 {
@@ -83,7 +89,7 @@ namespace NowPlaying.Tests
                 PlaylistMembershipCache membership = SeedMembershipCache(membershipPath);
                 var calls = new List<string>();
 
-                TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+                ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                     wasUsingApi: true, isConnected: true, reconnectRequired: false, needsReconnect: false,
                     canManageLibrary: true, preferredSource: MetadataSource.Auto, cardVisible: true,
                     effects: RecordingEffects(calls, () =>
@@ -124,7 +130,7 @@ namespace NowPlaying.Tests
                 PlaylistMembershipCache membership = SeedMembershipCache(membershipPath);
                 var calls = new List<string>();
 
-                TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+                ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                     wasUsingApi: true, isConnected: false, reconnectRequired: reconnectRequired,
                     needsReconnect: false, canManageLibrary: true,
                     preferredSource: MetadataSource.Auto, cardVisible: true,
@@ -170,7 +176,7 @@ namespace NowPlaying.Tests
 
                 // SettingsChanged() passes clearAccountCaches:false even when it changes the source
                 // (and therefore resets the playback session).
-                TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+                ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                     wasUsingApi: true, isConnected: true, reconnectRequired: false, needsReconnect: false,
                     canManageLibrary: true, preferredSource: MetadataSource.Local, cardVisible: true,
                     effects: RecordingEffects(calls, () =>
@@ -268,7 +274,7 @@ namespace NowPlaying.Tests
                 var playlists = new List<PlaylistInfo> { Playlist("two", "snapshot-two") };
                 bool readReturned = false;
 
-                TrayAppContext.MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
+                MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
                     playlists,
                     maxPlaylists: 40,
                     hasCompleteData: playlist => cache.HasCompleteData(playlist.Id, playlist.SnapshotId),

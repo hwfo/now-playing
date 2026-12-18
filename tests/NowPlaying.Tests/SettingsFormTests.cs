@@ -9,6 +9,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using NowPlaying.Infrastructure.Spotify;
+using NowPlaying.Properties;
+using NowPlaying.Presentation.Controls;
+using NowPlaying.Presentation.Forms;
+using WinFormsApplication = System.Windows.Forms.Application;
 
 namespace NowPlaying.Tests
 {
@@ -216,10 +221,10 @@ namespace NowPlaying.Tests
                         }
                         finally
                         {
-                            Application.ExitThread();
+                            WinFormsApplication.ExitThread();
                         }
                     }, null);
-                    Application.Run();
+                    WinFormsApplication.Run();
                 }
                 catch (Exception ex)
                 {
