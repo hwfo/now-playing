@@ -139,14 +139,6 @@ namespace NowPlaying
                 {
                     info.CoverBytes = ReadCover(entry.CoverFile);
                 }
-                if (string.IsNullOrEmpty(info.SpotifyId) &&
-                    string.Equals(info.Source, "local", StringComparison.Ordinal) &&
-                    !string.IsNullOrEmpty(entry.SpotifyId))
-                {
-                    // The resolved id belongs to the same local song, so a replay never has to
-                    // search Spotify again just to show the heart and playlist state.
-                    info.SpotifyId = entry.SpotifyId;
-                }
                 if (string.IsNullOrEmpty(info.Title)) info.Title = entry.Title;
                 if (string.IsNullOrEmpty(info.Artist)) info.Artist = entry.Artist;
                 if (string.IsNullOrEmpty(info.Album)) info.Album = entry.Album;
@@ -188,12 +180,6 @@ namespace NowPlaying
                 Entry previous;
                 _entries.TryGetValue(info.Key, out previous);
 
-                // A local frame that has not been resolved yet must not erase the Spotify id
-                // learned earlier for the same song.
-                string spotifyId = string.IsNullOrEmpty(info.SpotifyId) && previous != null
-                    ? previous.SpotifyId ?? string.Empty
-                    : info.SpotifyId ?? string.Empty;
-
                 string incomingUrl = info.CoverUrl ?? string.Empty;
                 string coverUrl = incomingUrl;
                 if (string.IsNullOrEmpty(incomingUrl) && previous != null &&
@@ -229,8 +215,7 @@ namespace NowPlaying
                     string.Equals(previous.Artist, info.Artist ?? string.Empty, StringComparison.Ordinal) &&
                     string.Equals(previous.Album, info.Album ?? string.Empty, StringComparison.Ordinal) &&
                     previous.Year == year &&
-                    string.Equals(previous.CoverUrl, coverUrl, StringComparison.Ordinal) &&
-                    string.Equals(previous.SpotifyId ?? string.Empty, spotifyId, StringComparison.Ordinal);
+                    string.Equals(previous.CoverUrl, coverUrl, StringComparison.Ordinal);
 
                 bool coverUnchanged;
                 if (coverBytes == null)
@@ -267,7 +252,6 @@ namespace NowPlaying
                     Album = info.Album ?? string.Empty,
                     Year = year,
                     CoverUrl = coverUrl,
-                    SpotifyId = spotifyId,
                     CoverFile = previous == null ? null : previous.CoverFile,
                     ContentAddressed = previous != null && previous.ContentAddressed,
                     LastSeenUtc = UtcNow
@@ -933,7 +917,6 @@ namespace NowPlaying
             public string Album { get; set; }
             public int? Year { get; set; }
             public string CoverUrl { get; set; }
-            public string SpotifyId { get; set; }
             public string CoverFile { get; set; }
             public bool ContentAddressed { get; set; }
             public DateTime LastSeenUtc { get; set; }

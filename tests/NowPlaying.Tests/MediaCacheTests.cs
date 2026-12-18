@@ -101,73 +101,48 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void TryEnrich_RestoresTheResolvedSpotifyIdForLocalTracks()
+        public void TryEnrich_IgnoresASpotifyIdCachedByAnOlderBuild()
         {
             using (var temp = new TempDirectory())
             {
+                // Releases of the same song can share title, artist and album but have different
+                // Spotify ids. A cached id must never be treated as the current release's id.
+                var stale = new
+                {
+                    Key = Track().Key,
+                    Title = "Song",
+                    Artist = "Artist",
+                    Album = "Album",
+                    CoverUrl = string.Empty,
+                    SpotifyId = "stale-release",
+                    LastSeenUtc = DateTime.UtcNow
+                };
+                File.WriteAllText(Path.Combine(temp.Path, "index.json"),
+                    JsonSerializer.Serialize(new[] { stale }));
                 var cache = new MediaCache(temp.Path);
-                TrackInfo original = Track();
-                original.SpotifyId = "5oOZGQnZZToIHI55lw2E97";
-                cache.Put(original);
 
                 var restored = Track();
 
                 Assert.True(cache.TryEnrich(restored));
-                Assert.Equal("5oOZGQnZZToIHI55lw2E97", restored.SpotifyId);
+                Assert.Equal(string.Empty, restored.SpotifyId ?? string.Empty);
             }
         }
 
         [Fact]
-        public void TryEnrich_DoesNotPutALocalSpotifyIdOnAnApiFrame()
+        public void Put_DoesNotStoreTheSpotifyId()
         {
             using (var temp = new TempDirectory())
             {
                 var cache = new MediaCache(temp.Path);
-                TrackInfo original = Track();
-                original.SpotifyId = "local-id";
-                cache.Put(original);
-
-                var api = Track();
-                api.Source = "api";
-
-                Assert.True(cache.TryEnrich(api));
-                Assert.Equal(string.Empty, api.SpotifyId ?? string.Empty);
-            }
-        }
-
-        [Fact]
-        public void Cache_PersistsTheResolvedSpotifyId()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var first = new MediaCache(temp.Path);
                 TrackInfo original = Track();
                 original.SpotifyId = "track-id";
-                first.Put(original);
+                cache.Put(original);
 
-                var second = new MediaCache(temp.Path);
-                var restored = Track();
-
-                Assert.True(second.TryEnrich(restored));
-                Assert.Equal("track-id", restored.SpotifyId);
-            }
-        }
-
-        [Fact]
-        public void Put_KeepsTheResolvedSpotifyIdWhenTheFrameHasNone()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                TrackInfo withId = Track();
-                withId.SpotifyId = "track-id";
-                cache.Put(withId);
-                cache.Put(Track());
-
-                var restored = Track();
-
-                Assert.True(cache.TryEnrich(restored));
-                Assert.Equal("track-id", restored.SpotifyId);
+                string json = File.ReadAllText(Path.Combine(temp.Path, "index.json"));
+                using (JsonDocument document = JsonDocument.Parse(json))
+                {
+                    Assert.False(document.RootElement[0].TryGetProperty("SpotifyId", out _));
+                }
             }
         }
 

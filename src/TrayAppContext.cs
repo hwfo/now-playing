@@ -29,6 +29,7 @@ namespace NowPlaying
         private readonly SpotifyClient _spotify;
         private readonly ReleaseYearLookup _yearLookup;
         private CancellationTokenSource _yearLookupCts;
+        private string _prefetchedForTrackKey;
         private readonly NowPlayingForm _form;
         private readonly NotifyIcon _notifyIcon;
         private readonly ContextMenuStrip _menu;
@@ -1250,6 +1251,7 @@ namespace NowPlaying
                 UpdateLikeState(info);
                 UpdateMembershipState(info);
                 UpdateTray(info);
+                MaybePrefetchNext(info);
 
                 if (info.HasSession && _config.LookUpReleaseYear && !info.Year.HasValue &&
                     string.Equals(info.Source, "local", StringComparison.Ordinal))
@@ -1270,6 +1272,35 @@ namespace NowPlaying
                     _pollPending = false;
                     BeginPoll();
                 }
+            }
+        }
+
+        // The queue supplies the next item's metadata and album art. Prefetching it near the end
+        // of the current track removes the cover download from the next track's first poll, while
+        // adding at most one Web API request per track. The result is cache-only: it never changes
+        // the card or the library state, and failures leave the normal playback path untouched.
+        private void MaybePrefetchNext(TrackInfo info)
+        {
+            if (IsUiSuppressed || info == null) return;
+            if (!NextTrackPrefetchPolicy.ShouldPrefetch(UsingApi, info.IsPlaying, info.DurationMs,
+                    info.Progress, info.Key, _prefetchedForTrackKey))
+            {
+                return;
+            }
+
+            _prefetchedForTrackKey = info.Key;
+            var ignored = PrefetchNextAsync();
+        }
+
+        private async Task PrefetchNextAsync()
+        {
+            try
+            {
+                await _spotify.PrefetchNextTrackAsync();
+            }
+            catch (Exception ex)
+            {
+                if (!IsUiSuppressed) Log.Warning(ex, "Could not prefetch the next track");
             }
         }
 
@@ -2895,6 +2926,7 @@ namespace NowPlaying
             _resolveFailedKey = null;
             _resolveRetryUtc = DateTime.MinValue;
             _resolveFailures = 0;
+            _prefetchedForTrackKey = null;
 
             // Do not leave the previous account's playlist names or checks on screen.
             try
@@ -2923,6 +2955,7 @@ namespace NowPlaying
             _pollPending = false;
             _lastInfo = TrackInfo.Empty();
             _apiGapHeld = false;
+            _prefetchedForTrackKey = null;
             _form.UpdateTrack(_lastInfo);
             _form.SetPlaylistMembership(null);
             UpdateTray(_lastInfo);

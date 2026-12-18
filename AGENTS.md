@@ -35,6 +35,18 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Tests must not touch the user's real settings or cache. Use `TempDirectory` and the internal `Load(path)`/`Save(path)` seams.
 - If `dotnet test` cannot run in a restricted sandbox because of named-pipe IPC, use the `dotnet run` command above; both run the same tests.
 
+## Logging rules
+
+- Every error path must be logged to the current log file (`%APPDATA%\NowPlaying\nowplaying-YYYYMMDD.log`) through the existing Serilog `Log` API. Use `Log.Warning`, `Log.Error` or `Log.Fatal` as appropriate. Do not introduce a separate error log or use `Console`/`Debug`/`Trace` for application errors.
+- Treat anything that can fail as an error path: catch blocks, failed I/O, non-success HTTP responses, JSON/parse failures, background-task failures, retries, and exceptions handled at a UI or event boundary. A new `catch` must log the error or rethrow it; never swallow an unexpected exception silently.
+- Showing the error to the user (a `MessageBox`, balloon notification, status text or dialog) is not a substitute for logging. Log the error and still show the message.
+- Always pass the exception and useful context: `Log.Warning(ex, "Could not read the playlist cache")`, not just `ex.Message` or a generic message. Include relevant non-secret identifiers such as a track, playlist or file path.
+- Pick the level by impact: `Warning` for recoverable or retried failures that let the app continue, `Error` for failed user-visible operations or data-loss risks, and `Fatal` for unhandled exceptions. Do not downgrade real failures to `Information`.
+- High-frequency paths (polls, timers) use `LogThrottle`/`LogOnce` so the first occurrence and each distinct failure are written; reset the throttle or its category when the subsystem recovers. Never throttle or drop `Fatal` errors.
+- Logging must never throw into app code. If the log file itself fails, the sink reports it through `Logging.WriteSelfLog` (trace/debugger output), because the file is unavailable.
+- Never log secrets: no access or refresh tokens, `Authorization` headers, OAuth codes, client secrets or other credentials. Follow `PRIVACY.md`.
+- The only unlogged catches allowed are expected non-error control flow (for example cancellation requested during shutdown or an `ObjectDisposedException` from an already-disposed optional object) and failures of the logging subsystem itself. If a catch could mask an unexpected failure, log it.
+
 ## Versioning and releases
 
 - Versions come from Git tags via MinVer. Do **not** hardcode a release version in `NowPlaying.csproj` or `installer/NowPlaying.iss`; the `0.0.0` value in the installer is only a fallback for manual compiler runs.

@@ -20,6 +20,7 @@ namespace NowPlaying.Tests
             "{\"is_playing\":true,\"progress_ms\":0,\"currently_playing_type\":\"track\"," +
             "\"item\":{\"id\":\"track-123\",\"type\":\"track\",\"name\":\"Song\",\"duration_ms\":200000," +
             "\"artists\":[{\"name\":\"Artist\"}],\"album\":{\"name\":\"Album\"," +
+            "\"release_date\":\"2015-02-04\"," +
             "\"images\":[{\"url\":\"https://i.scdn.co/image/cover\",\"width\":300}]}}}";
 
         private const string EpisodePlaybackJson =
@@ -169,6 +170,23 @@ namespace NowPlaying.Tests
             Assert.Equal(2, requests.Count);
             Assert.Equal("https://api.spotify.com/v1/me/player?additional_types=track,episode", requests[1].Url);
             Assert.DoesNotContain(requests, request => request.Url.Contains("i.scdn.co"));
+        }
+
+        [Fact]
+        public async Task FindTrackIdAsync_LocalTrackUsesTheMatchedPlaybacksReleaseYear()
+        {
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(TokenJson)
+                .EnqueueJson(TrackPlaybackJson);
+            TrackInfo card = LocalTrack();
+            card.Year = 2023;
+
+            using (var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock()))
+            {
+                Assert.Equal("track-123", await client.FindTrackIdAsync(card));
+            }
+
+            Assert.Equal(2015, card.Year);
         }
 
         [Fact]
