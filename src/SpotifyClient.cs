@@ -192,6 +192,7 @@ namespace NowPlaying
         // additional_types is a comma-separated list of item types besides the default track type.
         // Requesting episodes too keeps item populated while a podcast is playing instead of null.
         private const string PlaybackEndpoint = PlayerEndpoint + "?additional_types=track,episode";
+        private const string QueueEndpoint = PlayerEndpoint + "/queue";
         private const string Scopes =
             "user-read-currently-playing user-read-playback-state user-modify-playback-state " +
             "user-read-private user-library-read user-library-modify " +
@@ -667,6 +668,65 @@ namespace NowPlaying
             return null;
         }
 
+        // Reads the queue head into the media cache so the next item's metadata and album art are
+        // already available when it starts. This is an optimization only: failures are ignored and
+        // never change what the card shows. The queue endpoint returns both tracks and episodes.
+        public async Task<TrackInfo> PrefetchNextTrackAsync()
+        {
+            if (_cache == null || !IsConnected || IsRateLimited) return null;
+
+            TrackInfo next = await GetNextInQueueAsync();
+            if (!IsCacheableQueueItem(next)) return null;
+
+            if (!next.HasCover && !string.IsNullOrEmpty(next.CoverUrl))
+            {
+                // A replay of the same queue entry may already have its cover cached. Otherwise
+                // use the normal validated, size-capped download path.
+                _cache.TryEnrich(next);
+                if (!next.HasCover)
+                {
+                    byte[] cover = await GetCoverAsync(next.CoverUrl);
+                    if (cover != null && cover.Length > 0) next.CoverBytes = cover;
+                }
+            }
+
+            _cache.Put(next);
+            return next;
+        }
+
+        private async Task<TrackInfo> GetNextInQueueAsync()
+        {
+            if (!IsConnected || IsRateLimited) return null;
+            long requestEpoch = CaptureRateLimitEpoch();
+
+            try
+            {
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, QueueEndpoint))
+                {
+                    if (response == null || !response.IsSuccessStatusCode)
+                    {
+                        ClassifyAction(response, "reading the playback queue", requestEpoch);
+                        return null;
+                    }
+
+                    string json = await response.Content.ReadAsStringAsync();
+                    ResetRateLimit(requestEpoch);
+                    return ParseQueueNext(json);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not read the Spotify playback queue");
+                return null;
+            }
+        }
+
+        private static bool IsCacheableQueueItem(TrackInfo info)
+        {
+            if (info == null || !info.HasSession || string.IsNullOrEmpty(info.Title)) return false;
+            return info.ItemKind == PlaybackItemKind.Track || info.ItemKind == PlaybackItemKind.Episode;
+        }
+
         public Task<PlayerCommandOutcome> TogglePlayPauseAsync(bool isPlaying)
         {
             return SendPlayerCommandAsync(HttpMethod.Put, isPlaying ? "pause" : "play");
@@ -899,6 +959,10 @@ namespace NowPlaying
             if (playing != null && playing.IsTrack && !string.IsNullOrEmpty(playing.SpotifyId) &&
                 SameTrack(card, playing))
             {
+                // Different releases of a song can share title, artist, album and duration, but
+                // only the API knows which release is actually playing. Its release year is the
+                // exact one for this playback, so it replaces a year cached for another release.
+                if (playing.Year.HasValue) card.Year = playing.Year;
                 return playing.SpotifyId;
             }
 
@@ -3058,70 +3122,102 @@ namespace NowPlaying
                     return TrackInfo.Empty();
                 }
 
-                string title = ReadString(item, "name");
-                string artist = ReadArtists(item);
-                string albumName = string.Empty;
-                string releaseDate = string.Empty;
-                string coverUrl = string.Empty;
-                bool hasShow = false;
-
-                if (item.TryGetProperty("album", out JsonElement album) &&
-                    album.ValueKind == JsonValueKind.Object)
-                {
-                    albumName = ReadString(album, "name");
-                    releaseDate = ReadString(album, "release_date");
-                    coverUrl = BestImage(album);
-                }
-                else if (item.TryGetProperty("show", out JsonElement show) &&
-                         show.ValueKind == JsonValueKind.Object)
-                {
-                    hasShow = true;
-                    albumName = ReadString(show, "name");
-                    coverUrl = BestImage(show);
-                    if (string.IsNullOrEmpty(artist)) artist = ReadString(show, "publisher");
-                }
-
-                int durationMs = ReadInt(item, "duration_ms", 0);
-                double progress = durationMs > 0
-                    ? Math.Max(0, Math.Min(1, (double)progressMs / durationMs))
+                TrackInfo info = ParseItem(item, playingType);
+                double progress = info.DurationMs > 0
+                    ? Math.Max(0, Math.Min(1, (double)progressMs / info.DurationMs))
                     : 0;
-
-                // Only playable tracks can be saved or added to a playlist. Episodes, ads, API
-                // local files and unknown items carry no usable track id.
-                string itemId = ReadString(item, "id");
-                string itemType = ReadString(item, "type");
-                bool isLocal = ReadBool(item, "is_local", false);
-                PlaybackItemKind itemKind = ClassifyItemKind(itemType, playingType, isLocal, hasShow);
-                string spotifyId = itemKind == PlaybackItemKind.Track &&
-                                   string.Equals(itemType, "track", StringComparison.OrdinalIgnoreCase)
-                    ? itemId
-                    : string.Empty;
 
                 bool disallowPausing = IsDisallowed(root, "pausing");
                 bool disallowResuming = IsDisallowed(root, "resuming");
                 bool disallowNext = IsDisallowed(root, "skipping_next");
                 bool disallowPrevious = IsDisallowed(root, "skipping_prev");
 
-                return new TrackInfo
-                {
-                    HasSession = true,
-                    ItemKind = itemKind,
-                    Source = "api",
-                    Title = title,
-                    Artist = artist,
-                    Album = albumName,
-                    Year = ReleaseYearLookup.ParseDateYear(releaseDate),
-                    IsPlaying = isPlaying,
-                    Progress = progress,
-                    DurationMs = durationMs,
-                    SpotifyId = spotifyId,
-                    DeviceName = deviceName,
-                    CoverUrl = coverUrl,
-                    CanTogglePlayPause = isPlaying ? !disallowPausing : !disallowResuming,
-                    CanSkipNext = !disallowNext,
-                    CanSkipPrevious = !disallowPrevious
-                };
+                info.IsPlaying = isPlaying;
+                info.Progress = progress;
+                info.DeviceName = deviceName;
+                info.CanTogglePlayPause = isPlaying ? !disallowPausing : !disallowResuming;
+                info.CanSkipNext = !disallowNext;
+                info.CanSkipPrevious = !disallowPrevious;
+                return info;
             }
+        }
+
+        // Reads the next item from the user's queue. Only the queue head can be the next item;
+        // a malformed head is not skipped in favor of a later entry because queue order would
+        // then no longer describe what plays next.
+        internal static TrackInfo ParseQueueNext(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            using (JsonDocument document = JsonDocument.Parse(json))
+            {
+                JsonElement root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return null;
+                if (!root.TryGetProperty("queue", out JsonElement queue) ||
+                    queue.ValueKind != JsonValueKind.Array ||
+                    queue.GetArrayLength() == 0)
+                {
+                    return null;
+                }
+
+                JsonElement item = queue[0];
+                if (item.ValueKind != JsonValueKind.Object) return null;
+                return ParseItem(item, string.Empty);
+            }
+        }
+
+        // Shared item metadata for the currently playing item and queue entries. Playback-only
+        // state (progress, device, control permissions) is filled in by ParseNowPlaying.
+        private static TrackInfo ParseItem(JsonElement item, string playingType)
+        {
+            string title = ReadString(item, "name");
+            string artist = ReadArtists(item);
+            string albumName = string.Empty;
+            string releaseDate = string.Empty;
+            string coverUrl = string.Empty;
+            bool hasShow = false;
+
+            if (item.TryGetProperty("album", out JsonElement album) &&
+                album.ValueKind == JsonValueKind.Object)
+            {
+                albumName = ReadString(album, "name");
+                releaseDate = ReadString(album, "release_date");
+                coverUrl = BestImage(album);
+            }
+            else if (item.TryGetProperty("show", out JsonElement show) &&
+                     show.ValueKind == JsonValueKind.Object)
+            {
+                hasShow = true;
+                albumName = ReadString(show, "name");
+                coverUrl = BestImage(show);
+                if (string.IsNullOrEmpty(artist)) artist = ReadString(show, "publisher");
+            }
+
+            int durationMs = ReadInt(item, "duration_ms", 0);
+
+            // Only playable tracks can be saved or added to a playlist. Episodes, ads, API
+            // local files and unknown items carry no usable track id.
+            string itemId = ReadString(item, "id");
+            string itemType = ReadString(item, "type");
+            bool isLocal = ReadBool(item, "is_local", false);
+            PlaybackItemKind itemKind = ClassifyItemKind(itemType, playingType, isLocal, hasShow);
+            string spotifyId = itemKind == PlaybackItemKind.Track &&
+                               string.Equals(itemType, "track", StringComparison.OrdinalIgnoreCase)
+                ? itemId
+                : string.Empty;
+
+            return new TrackInfo
+            {
+                HasSession = true,
+                ItemKind = itemKind,
+                Source = "api",
+                Title = title,
+                Artist = artist,
+                Album = albumName,
+                Year = ReleaseYearLookup.ParseDateYear(releaseDate),
+                DurationMs = durationMs,
+                SpotifyId = spotifyId,
+                CoverUrl = coverUrl
+            };
         }
 
         // Only the item's own type is authoritative when present. Some older responses and fixtures
