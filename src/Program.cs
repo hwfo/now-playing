@@ -484,7 +484,7 @@ namespace NowPlaying
             Application.SetCompatibleTextRenderingDefault(false);
 
             var config = AppConfig.Load();
-            var cache = new MediaCache();
+            using var cache = new MediaCache();
             TrackInfo info;
             string source;
             using (var spotify = new SpotifyClient(config, cache))
@@ -581,7 +581,7 @@ namespace NowPlaying
             Application.SetCompatibleTextRenderingDefault(false);
 
             var config = AppConfig.Load();
-            var cache = new MediaCache();
+            using var cache = new MediaCache();
             TrackInfo apiInfo = null;
             TrackInfo localInfo = new MediaSessionReader().ReadAsync().GetAwaiter().GetResult();
             bool connected;

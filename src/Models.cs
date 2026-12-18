@@ -49,8 +49,7 @@ namespace NowPlaying
                 // Fields are length-prefixed so a separator inside a title, artist or album cannot
                 // collide with a different (title, artist, album) tuple. Backslashes and the old
                 // \u001f separator are escaped, so a new key never contains a raw \u001f and can
-                // never equal an old raw-separator key (old index entries stay inert until trimmed
-                // and re-cached).
+                // never equal an old raw-separator key.
                 string title = EscapeKeyPart(Title);
                 string artist = EscapeKeyPart(Artist);
                 string album = EscapeKeyPart(Album);

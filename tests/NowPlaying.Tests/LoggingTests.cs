@@ -91,6 +91,24 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public async Task MediaCache_LogsAnUnavailableDatabaseButNotACacheMiss()
+        {
+            using var capture = new ProcessLogCapture();
+            using var storage = new TempDirectory();
+            var track = new TrackInfo { HasSession = true, Title = "Song" };
+            using (var cache = new MediaCache(storage.Path))
+            {
+                Assert.False(await cache.TryEnrichAsync(track));
+                Assert.Empty(capture.Read());
+            }
+
+            using var inaccessible = new MediaCache(Path.Combine(storage.Path, "media-cache.db"));
+            await inaccessible.PutAsync(track);
+            Assert.False(await inaccessible.TryEnrichAsync(track));
+            Assert.Contains("[WRN]  Could not open the media cache at", capture.Read());
+        }
+
+        [Fact]
         public void PlaylistCache_LogsAnUnreadablePathButNotAnAbsentFile()
         {
             using var capture = new ProcessLogCapture();
