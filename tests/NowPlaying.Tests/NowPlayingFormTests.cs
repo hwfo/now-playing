@@ -81,14 +81,9 @@ namespace NowPlaying.Tests
             return form.Controls.OfType<TransportButton>().Single(button => button.Action == action);
         }
 
-        private static IconButton LikeButton(NowPlayingForm form)
-        {
-            return form.Controls.OfType<IconButton>().Single(button => button.Location.Y == 55);
-        }
-
         private static IconButton PlaylistButton(NowPlayingForm form)
         {
-            return form.Controls.OfType<IconButton>().Single(button => button.Location.Y == 85);
+            return form.Controls.OfType<IconButton>().Single();
         }
 
         private static TrackInfo PlayingTrack()
@@ -197,20 +192,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void Card_HasOnlyTheLibraryButtonsInTheRightStrip()
-        {
-            using (var form = Card())
-            {
-                IconButton[] buttons = form.Controls.OfType<IconButton>().ToArray();
-
-                Assert.Equal(2, buttons.Length);
-                Assert.All(buttons, button => Assert.Equal(376, button.Location.X));
-                Assert.Single(buttons, button => button.Text == "\u2661" && button.Location.Y == 55);
-                Assert.Single(buttons, button => button.Text == "+" && button.Location.Y == 85);
-            }
-        }
-
-        [Fact]
         public void Card_KeepsTheAgentsGeometryAt96Dpi()
         {
             using (var form = Card())
@@ -233,10 +214,9 @@ namespace NowPlaying.Tests
                 Assert.Equal(new Rectangle(234, 116, 30, 30),
                     Transport(form, TransportAction.Next).Bounds);
 
-                IconButton heart = form.Controls.OfType<IconButton>().Single(button => button.Text == "\u2661");
-                IconButton plus = form.Controls.OfType<IconButton>().Single(button => button.Text == "+");
-                Assert.Equal(new Rectangle(376, 55, 24, 24), heart.Bounds);
-                Assert.Equal(new Rectangle(376, 85, 24, 24), plus.Bounds);
+                IconButton plus = PlaylistButton(form);
+                Assert.Equal("+", plus.Text);
+                Assert.Equal(new Rectangle(372, 16, 28, 28), plus.Bounds);
 
                 Assert.Equal(new Rectangle(0, 161, 408, 3),
                     form.Controls.OfType<ProgressLine>().Single().Bounds);
@@ -292,21 +272,55 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void SetLikeState_FillsTheHeartWithTheAccentColor()
+        public void LibraryMenu_LikedSongsChecksTheRowAndButtonWithoutPlaylistAccess()
         {
             using (var form = Card())
             {
-                IconButton heart = form.Controls.OfType<IconButton>()
-                    .Single(button => button.Location.Y == 55);
+                form.SetLibraryState(true, true, false);
+                form.UpdateTrack(LibraryTrack());
+                form.PopulatePlaylistMenu(null);
+                IconButton plus = PlaylistButton(form);
+                var liked = Assert.IsType<ToolStripMenuItem>(Assert.Single(form.PlaylistMenu.Items.Cast<ToolStripItem>()));
+                Assert.True(plus.Enabled);
+                Assert.Contains("checking", liked.Text);
+
+                int requests = 0;
+                form.LikeRequested += delegate { requests++; };
+                liked.PerformClick();
+                Assert.Equal(1, requests);
 
                 form.SetLikeState(true);
-                Assert.Equal("\u2665", heart.Text);
-                Assert.True(heart.Accent);
+                Assert.Equal("Liked Songs", liked.Text);
+                Assert.True(liked.Checked);
+                Assert.True(plus.CircleCheck);
+
+                form.SetLikeBusy(true);
+                Assert.False(liked.Enabled);
+                Assert.True(plus.Enabled);
 
                 form.SetLikeState(false);
-                Assert.Equal("\u2661", heart.Text);
-                Assert.False(heart.Accent);
+                Assert.False(liked.Checked);
+                Assert.False(plus.CircleCheck);
             }
+        }
+
+        [Fact]
+        public void LibraryMenu_KeepsLikedSongsFirstAndUsableWhilePlaylistsLoad()
+        {
+            using var form = Card();
+            form.SetLibraryState(true, true, true);
+            form.UpdateTrack(LibraryTrack());
+            form.SetLikeState(true);
+
+            form.PopulatePlaylistMenu(null);
+
+            var liked = Assert.IsType<ToolStripMenuItem>(form.PlaylistMenu.Items[0]);
+            Assert.Equal("Liked Songs", liked.Text);
+            Assert.True(liked.Enabled);
+            Assert.True(liked.Checked);
+            var loading = Assert.IsType<ToolStripMenuItem>(form.PlaylistMenu.Items[2]);
+            Assert.Contains("Loading playlists", loading.Text);
+            Assert.False(loading.Enabled);
         }
 
         [Fact]
@@ -314,8 +328,9 @@ namespace NowPlaying.Tests
         {
             using (var form = Card())
             {
-                IconButton plus = form.Controls.OfType<IconButton>()
-                    .Single(button => button.Location.Y == 85);
+                form.SetLibraryState(true, true, true);
+                form.UpdateTrack(LibraryTrack());
+                IconButton plus = PlaylistButton(form);
 
                 form.SetPlaylistMembership(Membership(("one", PlaylistMembershipState.KnownContains)));
                 Assert.True(plus.CircleCheck);
@@ -331,7 +346,12 @@ namespace NowPlaying.Tests
                     ("one", PlaylistMembershipState.KnownNotContains),
                     ("two", PlaylistMembershipState.KnownNotContains)));
                 Assert.False(plus.CircleCheck);
-                Assert.Equal("Add to a playlist", plus.AccessibleName);
+                Assert.Equal("Open Liked Songs and playlists", plus.AccessibleName);
+
+                form.SetPlaylistMembership(Membership(("one", PlaylistMembershipState.KnownContains)));
+                form.SetLikeState(true);
+                form.SetLikeState(false);
+                Assert.True(plus.CircleCheck);
             }
         }
 
@@ -347,6 +367,7 @@ namespace NowPlaying.Tests
 
             using (var form = new NowPlayingForm(Config()))
             {
+                form.SetLibraryState(true, true, true);
                 form.SetPlaylistMembership(Membership(
                     ("one", PlaylistMembershipState.KnownContains),
                     ("two", PlaylistMembershipState.KnownNotContains),
@@ -386,6 +407,7 @@ namespace NowPlaying.Tests
 
             using (var form = new NowPlayingForm(Config()))
             {
+                form.SetLibraryState(true, true, true);
                 form.SetPlaylistMembership(Membership(
                     ("one", PlaylistMembershipState.KnownContains),
                     ("two", PlaylistMembershipState.KnownNotContains),
@@ -428,6 +450,7 @@ namespace NowPlaying.Tests
 
             using (var form = new NowPlayingForm(Config()))
             {
+                form.SetLibraryState(true, true, true);
                 PlaylistChoice chosen = null;
                 form.PlaylistChosen += delegate(object sender, PlaylistChoice choice) { chosen = choice; };
                 form.SetPlaylistMembership(Membership(
@@ -514,9 +537,9 @@ namespace NowPlaying.Tests
                     Album = "Album"
                 });
 
-                Assert.True(LikeButton(form).Enabled);
                 Assert.True(PlaylistButton(form).Enabled);
-                Assert.Equal("Add to Liked Songs", LikeButton(form).AccessibleName);
+                Assert.False(PlaylistButton(form).CircleCheck);
+                Assert.Equal("Open Liked Songs and playlists", PlaylistButton(form).AccessibleName);
             }
         }
 
@@ -535,7 +558,6 @@ namespace NowPlaying.Tests
                     Artist = "Artist"
                 });
 
-                Assert.True(LikeButton(form).Enabled);
                 Assert.True(PlaylistButton(form).Enabled);
             }
         }
@@ -546,9 +568,9 @@ namespace NowPlaying.Tests
             using (var form = Card())
             {
                 form.SetLibraryState(true, true, true);
+                form.UpdateTrack(LibraryTrack());
                 form.SetLikeState(true);
                 form.SetPlaylistMembership(Membership(("one", PlaylistMembershipState.KnownContains)));
-                IconButton heart = LikeButton(form);
                 IconButton plus = PlaylistButton(form);
                 Assert.True(plus.CircleCheck);
 
@@ -562,15 +584,13 @@ namespace NowPlaying.Tests
                     Album = "A Podcast"
                 });
 
-                Assert.False(heart.Enabled);
                 Assert.False(plus.Enabled);
                 Assert.False(plus.CircleCheck);
                 Assert.Null(form.LikeState);
                 Assert.Equal("Episode 12", Block(form, 162, 16).Text);
                 Assert.Equal("Podcast Publisher", Block(form, 162, 70).Text);
                 Assert.Equal("A Podcast", Block(form, 162, 94).Text);
-                Assert.Equal("Liked Songs is available for tracks only", heart.AccessibleName);
-                Assert.Equal("Playlists are available for tracks only", plus.AccessibleName);
+                Assert.Equal("Library actions are available for tracks only", plus.AccessibleName);
 
                 form.UpdateTrack(new TrackInfo
                 {
@@ -580,7 +600,6 @@ namespace NowPlaying.Tests
                     Title = "Song",
                     Artist = "Artist"
                 });
-                Assert.True(heart.Enabled);
                 Assert.True(plus.Enabled);
             }
         }
@@ -619,10 +638,8 @@ namespace NowPlaying.Tests
                 {
                     form.UpdateTrack(info);
 
-                    Assert.False(LikeButton(form).Enabled);
                     Assert.False(PlaylistButton(form).Enabled);
-                    Assert.Equal("Liked Songs is available for tracks only", LikeButton(form).AccessibleName);
-                    Assert.Equal("Playlists are available for tracks only", PlaylistButton(form).AccessibleName);
+                    Assert.Equal("Library actions are available for tracks only", PlaylistButton(form).AccessibleName);
                 }
             }
         }
@@ -975,7 +992,7 @@ namespace NowPlaying.Tests
                 form.UpdateTrack(onDevice);
                 Assert.Equal(afterFirst + 1, form.ToolTipUpdateCount);
 
-                // A changed like state updates only the heart tooltip, and repeating it is silent.
+                form.SetLibraryState(true, true, true);
                 int beforeLike = form.ToolTipUpdateCount;
                 form.SetLikeState(true);
                 Assert.Equal(beforeLike + 1, form.ToolTipUpdateCount);
@@ -992,16 +1009,14 @@ namespace NowPlaying.Tests
                 TransportButton previous = Transport(form, TransportAction.Previous);
                 TransportButton playPause = Transport(form, TransportAction.PlayPause);
                 TransportButton next = Transport(form, TransportAction.Next);
-                IconButton heart = LikeButton(form);
                 IconButton plus = PlaylistButton(form);
 
                 Assert.Equal("Previous track", previous.AccessibleName);
                 Assert.Equal("Play", playPause.AccessibleName);
                 Assert.Equal("Next track", next.AccessibleName);
-                Assert.Equal("Add to Liked Songs", heart.AccessibleName);
-                Assert.Equal("Add to a playlist", plus.AccessibleName);
+                Assert.Equal("Connect Spotify in Settings to save songs", plus.AccessibleName);
 
-                foreach (CardButton button in new CardButton[] { previous, playPause, next, heart, plus })
+                foreach (CardButton button in new CardButton[] { previous, playPause, next, plus })
                 {
                     Assert.False(button.TabStop);
                     Assert.False(button.CanSelect);
@@ -1077,7 +1092,6 @@ namespace NowPlaying.Tests
         {
             using (var form = Card())
             {
-                Assert.Same(Theme.SymbolFont, LikeButton(form).Font);
                 Assert.Same(Theme.SymbolFont, PlaylistButton(form).Font);
             }
 
@@ -1097,6 +1111,7 @@ namespace NowPlaying.Tests
 
             using (var form = Card())
             {
+                form.SetLibraryState(true, true, true);
                 form.PopulatePlaylistMenu(playlists);
                 ToolStripItem[] first = form.PlaylistMenu.Items.Cast<ToolStripItem>().ToArray();
                 Assert.NotEmpty(first);
@@ -1118,6 +1133,7 @@ namespace NowPlaying.Tests
             ToolStripItem[] items;
             using (var form = Card())
             {
+                form.SetLibraryState(true, true, true);
                 form.PopulatePlaylistMenu(new[]
                 {
                     new PlaylistInfo { Id = "one", Name = "One" }

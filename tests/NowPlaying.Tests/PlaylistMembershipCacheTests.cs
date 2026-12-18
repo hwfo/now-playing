@@ -8,6 +8,10 @@ using NowPlaying.Infrastructure.Storage;
 
 namespace NowPlaying.Tests
 {
+    /// <summary>
+    /// Covers playlist snapshot membership, release selection, and overlays using a temporary index.
+    /// Spotify's recording lookup and playlist requests are tested separately.
+    /// </summary>
     public sealed class PlaylistMembershipCacheTests
     {
         private static PlaylistInfo Playlist(string id, string snapshotId = "snapshot-1")
@@ -92,6 +96,72 @@ namespace NowPlaying.Tests
                 // The local overlay answers even while the list still carries an older snapshot.
                 Assert.Equal(PlaylistMembershipState.KnownContains, states["four"]);
             }
+        }
+
+        [Theory]
+        [InlineData(false, "saved-release")]
+        [InlineData(true, "playing-release")]
+        public void RecordingMembership_ReturnsTheActualPlaylistTrackId(bool containsPlayingRelease, string expectedId)
+        {
+            using var temp = new TempDirectory();
+            var cache = new PlaylistMembershipCache(Path.Combine(temp.Path, "playlist-membership.json"));
+            string[] releases = new[] { "playing-release", "saved-release" };
+            Update(cache, "one", "snapshot-1", containsPlayingRelease ? releases : new[] { "saved-release" });
+            PlaylistInfo playlist = Playlist("one");
+
+            Assert.Equal(PlaylistMembershipState.KnownContains, cache.GetStates(new[] { playlist }, releases)["one"]);
+            Assert.Equal((PlaylistMembershipState.KnownContains, expectedId), cache.GetRecordingState(playlist, releases));
+            Assert.Equal((PlaylistMembershipState.Unknown, (string)null),
+                cache.GetRecordingState(Playlist("one", "new-snapshot"), releases));
+        }
+
+        [Fact]
+        public void RecordingMembership_BackfillsAnIdOnlySnapshotAndMatchesAfterReload()
+        {
+            const string code = "FRABC0400001";
+            using var temp = new TempDirectory();
+            string path = Path.Combine(temp.Path, "playlist-membership.json");
+            var playlist = Playlist("one");
+            string[] playing = ["playing-release"];
+            string[] saved = ["saved-release"];
+            Update(new PlaylistMembershipCache(path), playlist.Id, playlist.SnapshotId, saved);
+            var cache = new PlaylistMembershipCache(path);
+
+            Assert.False(cache.HasCompleteData(playlist.Id, playlist.SnapshotId, requireRecordingCodes: true));
+            Assert.Equal((PlaylistMembershipState.KnownContains, saved[0]), cache.GetRecordingState(playlist, saved, code));
+            Assert.Equal(PlaylistMembershipState.Unknown, cache.GetRecordingState(playlist, playing, code).State);
+
+            Assert.True(cache.Update(playlist.Id, playlist.SnapshotId, saved, cache.GetGeneration(playlist.Id),
+                cache.GetEpoch(), recordingCodes: new Dictionary<string, string> { [saved[0]] = code }));
+            var restored = new PlaylistMembershipCache(path);
+
+            Assert.True(restored.HasCompleteData(playlist.Id, playlist.SnapshotId, requireRecordingCodes: true));
+            Assert.Equal((PlaylistMembershipState.KnownContains, saved[0]), restored.GetRecordingState(playlist, playing, code));
+            Assert.Equal(saved, restored.GetRecordingTrackIds([playlist], code));
+            Assert.Equal(PlaylistMembershipState.Unknown,
+                restored.GetRecordingState(Playlist("one", "snapshot-2"), playing, code).State);
+        }
+
+        [Fact]
+        public void RecordingMembership_PrefersThePlayingIdAndRejectsAnInFlightReadAfterRemoval()
+        {
+            const string code = "FRABC0400001";
+            using var temp = new TempDirectory();
+            var cache = new PlaylistMembershipCache(Path.Combine(temp.Path, "playlist-membership.json"));
+            string[] playing = ["playing-release"];
+            string[] saved = ["saved-release", playing[0]];
+            var codes = new Dictionary<string, string> { [saved[0]] = code, [playing[0]] = code };
+            cache.Update("one", "snapshot-1", saved, 0, cache.GetEpoch(), recordingCodes: codes);
+            long generation = cache.GetGeneration("one");
+
+            Assert.Equal((PlaylistMembershipState.KnownContains, playing[0]),
+                cache.GetRecordingState(Playlist("one"), playing, code));
+
+            cache.RemoveTrack("one", saved[0], "snapshot-2");
+            Assert.False(cache.Update("one", "snapshot-1", saved, generation, cache.GetEpoch(), recordingCodes: codes));
+            Assert.Empty(cache.GetRecordingTrackIds([Playlist("one", "snapshot-2")], code));
+            cache.AddTrack("one", playing[0], "snapshot-3", code);
+            Assert.Equal(playing, cache.GetRecordingTrackIds([Playlist("one", "snapshot-2")], code));
         }
 
         [Fact]

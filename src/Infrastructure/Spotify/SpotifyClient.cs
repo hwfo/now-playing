@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -785,31 +786,58 @@ namespace NowPlaying.Infrastructure.Spotify
 
         public async Task<bool?> IsTrackSavedAsync(string trackId)
         {
-            if (!IsConnected || string.IsNullOrEmpty(trackId)) return null;
-            if (IsRateLimited) return null;
+            if (string.IsNullOrEmpty(trackId)) return null;
+            return (await ReadSavedReleaseAsync(new[] { trackId })).Saved;
+        }
+
+        internal async Task<(bool? Saved, string TrackId)> ReadSavedReleaseAsync(IReadOnlyList<string> trackIds)
+        {
+            if (trackIds.Count <= 40) return await ReadSavedReleaseBatchAsync(trackIds);
+            foreach (string[] batch in trackIds.Chunk(40))
+            {
+                var result = await ReadSavedReleaseBatchAsync(batch);
+                if (result.Saved != false) return result;
+            }
+            return (false, null);
+        }
+
+        private async Task<(bool? Saved, string TrackId)> ReadSavedReleaseBatchAsync(IReadOnlyList<string> trackIds)
+        {
+            if (!IsConnected || IsRateLimited || trackIds.Count == 0) return (null, null);
             long requestEpoch = CaptureRateLimitEpoch();
 
             try
             {
                 using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get,
                            ApiEndpoint + "/me/library/contains?uris=" +
-                       Uri.EscapeDataString(LibraryUri(trackId)), "reading the Liked Songs state"))
+                       string.Join(",", trackIds.Select(id => Uri.EscapeDataString(LibraryUri(id)))),
+                       "reading the Liked Songs state"))
                 {
                     if (response == null || !response.IsSuccessStatusCode)
                     {
                         ClassifyAction(response, "reading the Liked Songs state", requestEpoch);
-                        return null;
+                        return (null, null);
                     }
 
                     string json = await response.Content.ReadAsStringAsync();
                     using (JsonDocument document = JsonDocument.Parse(json))
                     {
                         JsonElement root = document.RootElement;
-                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() == 1 &&
-                            root[0].ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() == trackIds.Count)
                         {
-                            ResetWarnings("reading the Liked Songs state");
-                            return root[0].ValueKind == JsonValueKind.True;
+                            string savedId = null;
+                            int i = 0;
+                            foreach (JsonElement value in root.EnumerateArray())
+                            {
+                                if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) break;
+                                if (value.ValueKind == JsonValueKind.True) savedId ??= trackIds[i];
+                                i++;
+                            }
+                            if (i == trackIds.Count)
+                            {
+                                ResetWarnings("reading the Liked Songs state");
+                                return (savedId != null, savedId);
+                            }
                         }
                         WarnMalformed("reading the Liked Songs state");
                     }
@@ -820,7 +848,7 @@ namespace NowPlaying.Infrastructure.Spotify
                 WarnRequestFailure("reading the Liked Songs state", ex);
             }
 
-            return null;
+            return (null, null);
         }
 
         public async Task<SpotifyActionOutcome> SetTrackSavedAsync(string trackId, bool saved)
@@ -850,19 +878,11 @@ namespace NowPlaying.Infrastructure.Spotify
             }
         }
 
-        // The card only knows a track id when the Web API supplied it. In local-session mode the
-        // same playback is normally visible to the API, so its id is used when the title, artist
-        // and length agree; otherwise the track is searched for and the best match is taken.
+        // The card only knows a track id when the Web API confirms its current playback.
         public async Task<string> FindTrackIdAsync(TrackInfo card)
         {
             if (card == null || !card.SupportsLibraryActions) return null;
-            if (!string.IsNullOrEmpty(card.SpotifyId)) return card.SpotifyId;
-
-            // Only the local Windows media session lacks a Spotify id and may be resolved through
-            // the playback frame or a search. API local files (is_local) and idless API tracks are
-            // deliberately non-actionable in this task: searching their title could like or add a
-            // different song, so no fallback is attempted for them.
-            if (!string.Equals(card.Source, "local", StringComparison.Ordinal)) return null;
+            if (!string.Equals(card.Source, "local", StringComparison.Ordinal)) return card.SpotifyId;
 
             // Metadata only: ID resolution must not trigger cover cache reads/downloads or writes.
             TrackInfo playing = await GetNowPlayingAsync(includeCover: false);
@@ -873,60 +893,11 @@ namespace NowPlaying.Infrastructure.Spotify
                 // only the API knows which release is actually playing. Its release year is the
                 // exact one for this playback, so it replaces a year cached for another release.
                 if (playing.Year.HasValue) card.Year = playing.Year;
+                card.RecordingCode = playing.RecordingCode;
                 return playing.SpotifyId;
             }
 
-            // The API may identify the current playback as an episode, ad or local file even though
-            // the local media session exposes it as a song-like item. Do not search for a track in
-            // that case; it is not something that can be liked or added.
-            if (playing != null && playing.HasSession && !playing.IsTrack && SameTitle(card, playing))
-            {
-                return null;
-            }
-
-            return await SearchTrackIdAsync(card);
-        }
-
-        private static bool SameTitle(TrackInfo left, TrackInfo right)
-        {
-            if (left == null || right == null) return false;
-            string leftTitle = Theme.Normalize(left.Title);
-            string rightTitle = Theme.Normalize(right.Title);
-            return leftTitle.Length > 0 && string.Equals(leftTitle, rightTitle, StringComparison.Ordinal);
-        }
-
-        private async Task<string> SearchTrackIdAsync(TrackInfo card)
-        {
-            if (card == null || !card.HasSession || !card.IsTrack) return null;
-            if (!string.Equals(card.Source, "local", StringComparison.Ordinal)) return null;
-            if (!IsConnected || IsRateLimited) return null;
-            string query = BuildSearchQuery(card);
-            if (string.IsNullOrEmpty(query)) return null;
-            long requestEpoch = CaptureRateLimitEpoch();
-
-            try
-            {
-                string url = ApiEndpoint + "/search?type=track&limit=10&q=" + Uri.EscapeDataString(query);
-                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, url, "searching for a track"))
-                {
-                    if (response == null || !response.IsSuccessStatusCode)
-                    {
-                        ClassifyAction(response, "searching for a track", requestEpoch);
-                        return null;
-                    }
-
-                    string json = await response.Content.ReadAsStringAsync();
-                    List<TrackInfo> tracks = ParseSearchTracks(json, out bool valid);
-                    if (valid) ResetWarnings("searching for a track");
-                    else WarnMalformed("searching for a track");
-                    return PickBestMatch(card, tracks);
-                }
-            }
-            catch (Exception ex)
-            {
-                WarnRequestFailure("searching for a track", ex);
-                return null;
-            }
+            return null;
         }
 
         public async Task<List<PlaylistInfo>> GetEditablePlaylistsAsync()
@@ -1151,7 +1122,7 @@ namespace NowPlaying.Infrastructure.Spotify
         // Spotify has no endpoint that returns the playlists containing a track, so the card
         // keeps a local index. This method reads one playlist so that index can be refreshed
         // only when the playlist's snapshot_id changes. The fields filter keeps the response to
-        // item ids; the unfiltered shape is the fallback for older responses that reject the
+        // item IDs and recording codes; the unfiltered shape is the fallback for responses that reject the
         // newer "item" field name.
         public Task<PlaylistTrackIdsResult> GetPlaylistTrackIdsAsync(string playlistId)
         {
@@ -1170,6 +1141,7 @@ namespace NowPlaying.Infrastructure.Spotify
             {
                 const int pageSize = PlaylistItemsPageSize;
                 var ids = new HashSet<string>(StringComparer.Ordinal);
+                var recordingCodes = new Dictionary<string, string>(StringComparer.Ordinal);
                 var scanState = new PlaylistItemsScanState { UseUnfiltered = _playlistItemsUnfiltered };
                 int offset = 0;
                 bool complete = false;
@@ -1186,6 +1158,7 @@ namespace NowPlaying.Infrastructure.Spotify
                     if (parsed == null) return null;
 
                     foreach (string id in parsed.TrackIds) ids.Add(id);
+                    foreach (var pair in parsed.RecordingCodes) recordingCodes.TryAdd(pair.Key, pair.Value);
 
                     bool reachedTotal = parsed.Total >= 0 && offset + parsed.ItemCount >= parsed.Total;
                     if (parsed.ItemCount == 0)
@@ -1226,7 +1199,7 @@ namespace NowPlaying.Infrastructure.Spotify
 
                 if (truncated) WarnMalformed("reading a playlist", "incomplete pagination");
                 else if (complete) ResetWarnings("reading a playlist");
-                return new PlaylistTrackIdsResult(ids, complete, truncated);
+                return new PlaylistTrackIdsResult(ids, complete, truncated, recordingCodes);
             }
             catch (Exception ex)
             {
@@ -1241,9 +1214,9 @@ namespace NowPlaying.Infrastructure.Spotify
             long requestEpoch = CaptureRateLimitEpoch();
             string baseUrl = ApiEndpoint + "/playlists/" + Uri.EscapeDataString(playlistId) +
                              "/items?limit=" + pageSize + "&offset=" + offset;
-            string fields = "total," +
-                            "items(item(id,type,is_local),track(id,type,is_local))," +
-                            "tracks(item(id,type,is_local),track(id,type,is_local))";
+            const string trackFields = "id,type,is_local,external_ids(isrc)";
+            string itemFields = $"item({trackFields}),track({trackFields})";
+            string fields = $"total,items({itemFields}),tracks({itemFields})";
 
             HttpResponseMessage response;
             if (scanState != null && scanState.UseUnfiltered)
@@ -1354,6 +1327,8 @@ namespace NowPlaying.Infrastructure.Spotify
                         continue;
                     }
                     page.TrackIds.Add(id);
+                    string recordingCode = ReadRecordingCode(track);
+                    if (!string.IsNullOrEmpty(recordingCode)) page.RecordingCodes.TryAdd(id, recordingCode);
                 }
 
                 return page;
@@ -1457,7 +1432,8 @@ namespace NowPlaying.Infrastructure.Spotify
                         Artist = ReadArtists(item),
                         Album = ReadAlbumName(item),
                         DurationMs = ReadInt(item, "duration_ms", 0),
-                        SpotifyId = id
+                        SpotifyId = id,
+                        RecordingCode = ReadRecordingCode(item)
                     });
                 }
             }
@@ -1474,69 +1450,14 @@ namespace NowPlaying.Infrastructure.Spotify
             return string.Empty;
         }
 
-        // Search results are ranked rather than taking the first hit. A candidate must pass the hard
-        // gates and reach MatchScoreThreshold:
-        //  - title: exact normalized title, or a recognized annotation variant (feat/remaster/live/…)
-        //    with the same normalized base title; arbitrary containment is not a match;
-        //  - artist: when the card has an artist, at least one normalized/split artist name must
-        //    agree; when the card has no artist, only an exact title plus matching duration or an
-        //    exactly matching album is accepted;
-        //  - duration: when both durations are known they must agree within
-        //    MaxTrackDurationDifferenceMs; an annotation variant without duration needs a matching
-        //    album (or an exact artist) to reach the threshold;
-        //  - album: an exact (or contained) album adds evidence but a different album does not by
-        //    itself reject a same-track single/compilation result.
-        // Exact titles outrank annotation variants; then the higher score, closest duration and
-        // album evidence break ties. If two different ids remain tied for the top, the result is
-        // ambiguous and null is returned.
-        internal static string PickBestMatch(TrackInfo card, List<TrackInfo> candidates)
-        {
-            if (card == null || candidates == null) return null;
-
-            CandidateMatch best = null;
-            bool ambiguous = false;
-            foreach (TrackInfo candidate in candidates)
-            {
-                if (candidate == null || string.IsNullOrEmpty(candidate.SpotifyId)) continue;
-                CandidateMatch match = EvaluateTrackMatch(card, candidate);
-                if (match == null) continue;
-                if (best == null)
-                {
-                    best = match;
-                    ambiguous = false;
-                    continue;
-                }
-
-                int comparison = CompareCandidateRanking(match, best);
-                if (comparison < 0)
-                {
-                    best = match;
-                    ambiguous = false;
-                }
-                else if (comparison == 0 &&
-                         !string.Equals(match.SpotifyId, best.SpotifyId, StringComparison.Ordinal))
-                {
-                    ambiguous = true;
-                }
-            }
-
-            if (best == null || ambiguous) return null;
-            return best.SpotifyId;
-        }
-
         // Pairwise match used for the API-playback metadata match in FindTrackIdAsync. The card is
         // the first argument, so the missing-artist rule reflects the card's metadata.
         internal static bool SameTrack(TrackInfo card, TrackInfo candidate)
         {
-            return EvaluateTrackMatch(card, candidate) != null;
-        }
-
-        private static CandidateMatch EvaluateTrackMatch(TrackInfo card, TrackInfo candidate)
-        {
-            if (card == null || candidate == null) return null;
+            if (card == null || candidate == null) return false;
 
             TitleMatchKind titleMatch = MatchTitle(DescribeTitle(card.Title), DescribeTitle(candidate.Title));
-            if (titleMatch == TitleMatchKind.None) return null;
+            if (titleMatch == TitleMatchKind.None) return false;
 
             List<string> cardArtists = ArtistNames(card.Artist);
             List<string> candidateArtists = ArtistNames(candidate.Artist);
@@ -1544,34 +1465,28 @@ namespace NowPlaying.Infrastructure.Spotify
             int artistScore = 0;
             if (cardHasArtist)
             {
-                if (candidateArtists.Count == 0) return null;
-                if (!ArtistSetsOverlap(cardArtists, candidateArtists)) return null;
+                if (!ArtistSetsOverlap(cardArtists, candidateArtists)) return false;
                 artistScore = ArtistSetsEqual(cardArtists, candidateArtists) ? 55 : 30;
             }
 
-            bool durationKnown = card.DurationMs > 0 && candidate.DurationMs > 0;
-            double durationDifference = double.MaxValue;
+            bool durationMatched = card.DurationMs > 0 && candidate.DurationMs > 0;
             int durationScore = 0;
-            bool durationMatched = false;
-            if (durationKnown)
+            if (durationMatched)
             {
-                durationDifference = Math.Abs(card.DurationMs - candidate.DurationMs);
-                if (durationDifference > MaxTrackDurationDifferenceMs) return null;
-                durationMatched = true;
+                double durationDifference = Math.Abs(card.DurationMs - candidate.DurationMs);
+                if (durationDifference > MaxTrackDurationDifferenceMs) return false;
                 durationScore = Math.Max(0, 50 - (int)(durationDifference / 100.0));
             }
 
             string cardAlbum = Theme.Normalize(card.Album);
             string candidateAlbum = Theme.Normalize(candidate.Album);
             bool albumExact = false;
-            int albumRank = 0;
             int albumScore = 0;
             if (cardAlbum.Length > 0 && candidateAlbum.Length > 0)
             {
                 if (string.Equals(cardAlbum, candidateAlbum, StringComparison.Ordinal))
                 {
                     albumExact = true;
-                    albumRank = 2;
                     albumScore = 25;
                 }
                 else
@@ -1580,7 +1495,6 @@ namespace NowPlaying.Infrastructure.Spotify
                     string longer = cardAlbum.Length <= candidateAlbum.Length ? candidateAlbum : cardAlbum;
                     if (shorter.Length >= 3 && longer.IndexOf(shorter, StringComparison.Ordinal) >= 0)
                     {
-                        albumRank = 1;
                         albumScore = 10;
                     }
                 }
@@ -1590,33 +1504,12 @@ namespace NowPlaying.Infrastructure.Spotify
             {
                 // No artist is not a wildcard: the title must be exact and the duration or an exact
                 // album must provide the extra evidence.
-                if (titleMatch != TitleMatchKind.Exact) return null;
-                if (!durationMatched && !albumExact) return null;
+                if (titleMatch != TitleMatchKind.Exact) return false;
+                if (!durationMatched && !albumExact) return false;
             }
 
             int titleScore = titleMatch == TitleMatchKind.Exact ? 100 : 60;
-            int score = titleScore + artistScore + durationScore + albumScore;
-            if (score < MatchScoreThreshold) return null;
-
-            return new CandidateMatch
-            {
-                SpotifyId = candidate.SpotifyId ?? string.Empty,
-                Score = score,
-                TitleRank = titleMatch == TitleMatchKind.Exact ? 2 : 1,
-                AlbumRank = albumRank,
-                DurationDifferenceMs = durationDifference
-            };
-        }
-
-        private static int CompareCandidateRanking(CandidateMatch left, CandidateMatch right)
-        {
-            int comparison = right.TitleRank.CompareTo(left.TitleRank);
-            if (comparison != 0) return comparison;
-            comparison = right.Score.CompareTo(left.Score);
-            if (comparison != 0) return comparison;
-            comparison = left.DurationDifferenceMs.CompareTo(right.DurationDifferenceMs);
-            if (comparison != 0) return comparison;
-            return right.AlbumRank.CompareTo(left.AlbumRank);
+            return titleScore + artistScore + durationScore + albumScore >= MatchScoreThreshold;
         }
 
         private static TitleMatchKind MatchTitle(TitleDescriptor left, TitleDescriptor right)
@@ -1869,16 +1762,6 @@ namespace NowPlaying.Infrastructure.Spotify
 
         private static readonly Regex DashSeparatorRegex = new Regex(
             @"\s+[-\u2013\u2014]\s+", RegexOptions.CultureInvariant);
-
-        internal static string BuildSearchQuery(TrackInfo card)
-        {
-            if (card == null) return string.Empty;
-            string title = (card.Title ?? string.Empty).Replace('"', ' ').Trim();
-            string artist = (card.Artist ?? string.Empty).Replace('"', ' ').Trim();
-            string query = (title + " " + artist).Trim();
-            while (query.Contains("  ")) query = query.Replace("  ", " ");
-            return query;
-        }
 
         internal static PlayerCommandOutcome ClassifyPlayerCommand(HttpStatusCode status)
         {
@@ -3153,6 +3036,7 @@ namespace NowPlaying.Infrastructure.Spotify
                 Year = ReleaseYearLookup.ParseDateYear(releaseDate),
                 DurationMs = durationMs,
                 SpotifyId = spotifyId,
+                RecordingCode = ReadRecordingCode(item),
                 CoverUrl = coverUrl
             };
         }

@@ -26,7 +26,6 @@ namespace NowPlaying.Presentation.Forms
         private readonly TransportButton _previousButton;
         private readonly TransportButton _playPauseButton;
         private readonly TransportButton _nextButton;
-        private readonly IconButton _likeButton;
         private readonly IconButton _playlistButton;
         private readonly ContextMenuStrip _playlistMenu;
         private readonly ToolTip _toolTip;
@@ -178,36 +177,18 @@ namespace NowPlaying.Presentation.Forms
             };
             _nextButton.Click += delegate { Raise(NextRequested); };
 
-            // The two library actions sit in the free strip along the right edge, vertically
-            // centred on the card. Every command (pin, Open Spotify, Settings, About) lives in
-            // the tray menu, so the card has no menu button.
-            _likeButton = new IconButton
-            {
-                Location = new Point(376, 55),
-                Size = new Size(24, 24),
-                Text = "\u2661",
-                Font = Theme.SymbolFont,
-                Enabled = false,
-                ForeColor = Theme.Text,
-                RestColor = Theme.Text,
-                AccessibleName = "Add to Liked Songs"
-            };
-            _likeButton.Click += delegate { Raise(LikeRequested); };
-
             _playlistButton = new IconButton
             {
-                Location = new Point(376, 85),
-                Size = new Size(24, 24),
+                Location = new Point(372, 16),
+                Size = new Size(28, 28),
                 Text = "+",
                 Font = Theme.SymbolFont,
                 Enabled = false,
                 ForeColor = Theme.Text,
                 RestColor = Theme.Text,
-                AccessibleName = "Add to a playlist"
+                AccessibleName = "Open Liked Songs and playlists"
             };
             _playlistButton.Click += delegate { Raise(PlaylistsRequested); };
-
-            // Logical keyboard order: transports, then the heart, then the playlist plus.
 
             _playlistMenu = new ContextMenuStrip
             {
@@ -229,7 +210,6 @@ namespace NowPlaying.Presentation.Forms
             Controls.Add(_previousButton);
             Controls.Add(_playPauseButton);
             Controls.Add(_nextButton);
-            Controls.Add(_likeButton);
             Controls.Add(_playlistButton);
             ResumeLayout(false);
             PositionProgressLine();
@@ -239,8 +219,7 @@ namespace NowPlaying.Presentation.Forms
             SetToolTip(_playPauseButton, "Play / pause");
             SetToolTip(_nextButton, "Next track");
             SetToolTip(_cover, "Album cover");
-            SetToolTip(_likeButton, "Add to Liked Songs");
-            SetToolTip(_playlistButton, "Add to a playlist");
+            SetToolTip(_playlistButton, "Open Liked Songs and playlists");
 
             AttachDrag(this);
 
@@ -433,10 +412,10 @@ namespace NowPlaying.Presentation.Forms
             }
         }
 
-        // Controls the two library buttons. A connection without the library scopes is offered a
-        // reconnect instead of a click that Spotify would refuse.
         public void SetLibraryState(bool connected, bool canLike, bool canManagePlaylists)
         {
+            if ((_connected && !connected) || (_canManagePlaylists && !canManagePlaylists))
+                _playlistMenu.Close();
             _connected = connected;
             _canLike = canLike;
             _canManagePlaylists = canManagePlaylists;
@@ -446,10 +425,6 @@ namespace NowPlaying.Presentation.Forms
         public void SetLikeState(bool? saved)
         {
             _likeState = saved;
-            bool filled = saved == true;
-            _likeButton.Accent = filled;
-            _likeButton.Text = filled ? "\u2665" : "\u2661";
-            _likeButton.AccessibleName = filled ? "Saved to Liked Songs" : "Add to Liked Songs";
             UpdateActionButtons();
         }
 
@@ -486,7 +461,7 @@ namespace NowPlaying.Presentation.Forms
                 _playlistStates[pair.Key] = pair.Value;
             }
 
-            UpdatePlaylistSummary();
+            UpdateActionButtons();
             UpdatePlaylistMenuChecks();
         }
 
@@ -523,83 +498,48 @@ namespace NowPlaying.Presentation.Forms
             return count;
         }
 
-        private static string PlaylistAccessibleName(int containing, int unknown)
-        {
-            if (containing > 0) return "In " + containing + " of your playlists";
-            if (unknown > 0) return "Checking your playlists";
-            return "Add to a playlist";
-        }
-
-        private void UpdatePlaylistSummary()
-        {
-            int containing = CountPlaylists(PlaylistMembershipState.KnownContains);
-            int unknown = CountPlaylists(PlaylistMembershipState.Unknown);
-            _playlistButton.CircleCheck = containing > 0;
-            _playlistButton.AccessibleName = PlaylistAccessibleName(containing, unknown);
-            UpdateActionButtons();
-        }
-
         private void UpdateActionButtons()
         {
             bool hasItem = _info != null && _info.HasSession;
             bool supported = hasItem && _info.SupportsLibraryActions;
-            _likeButton.Enabled = supported && _connected && _canLike && !_likeBusy;
-            _playlistButton.Enabled = supported && _connected && _canManagePlaylists;
-            _likeButton.Cursor = _likeButton.Enabled ? Cursors.Hand : Cursors.Default;
+            bool canLike = supported && _connected && _canLike;
+            bool canUsePlaylists = supported && _connected && _canManagePlaylists;
+            _playlistButton.Enabled = canLike || canUsePlaylists;
             _playlistButton.Cursor = _playlistButton.Enabled ? Cursors.Hand : Cursors.Default;
-            int containing = CountPlaylists(PlaylistMembershipState.KnownContains);
-            int unknown = CountPlaylists(PlaylistMembershipState.Unknown);
+            bool liked = canLike && _likeState == true;
+            int containing = canUsePlaylists ? CountPlaylists(PlaylistMembershipState.KnownContains) : 0;
+            _playlistButton.CircleCheck = liked || containing > 0;
+            string hint;
+            if (hasItem && !supported) hint = "Library actions are available for tracks only";
+            else if (!_connected) hint = "Connect Spotify in Settings to save songs";
+            else if (!_canLike && !_canManagePlaylists) hint = "Reconnect Spotify in Settings to save songs";
+            else if (!hasItem) hint = "No active track to save";
+            else if (liked && containing > 0) hint = "Saved to Liked Songs and in your playlists";
+            else if (liked) hint = "Saved to Liked Songs";
+            else if (containing > 0) hint = "In " + containing + " of your playlists";
+            else if (canUsePlaylists && CountPlaylists(PlaylistMembershipState.Unknown) > 0) hint = "Checking your playlists";
+            else hint = "Open Liked Songs and playlists";
+            _playlistButton.AccessibleName = hint;
+            SetToolTip(_playlistButton, hint);
 
-            string likeHint;
-            if (hasItem && !supported) likeHint = "Liked Songs is available for tracks only";
-            else if (!_connected) likeHint = "Connect Spotify in Settings to like songs";
-            else if (!_canLike) likeHint = "Reconnect Spotify in Settings to like songs";
-            else if (!hasItem) likeHint = "No active track to like";
-            else if (_likeState == true) likeHint = "Saved to Liked Songs \u2014 click to remove";
-            else likeHint = "Add to Liked Songs";
-            SetToolTip(_likeButton, likeHint);
-
-            string playlistHint;
-            if (hasItem && !supported) playlistHint = "Playlists are available for tracks only";
-            else if (!_connected) playlistHint = "Connect Spotify in Settings to use playlists";
-            else if (!_canManagePlaylists) playlistHint = "Reconnect Spotify in Settings to use playlists";
-            else if (!hasItem) playlistHint = "No active track to add";
-            else
+            if (_playlistMenu?.Items.Count > 0 && _playlistMenu.Items[0] is ToolStripMenuItem likedItem)
             {
-                if (containing > 0)
-                {
-                    playlistHint = "In " + containing +
-                                   (containing == 1 ? " playlist" : " playlists") +
-                                   " \u2014 click to see or add";
-                }
-                else if (unknown > 0) playlistHint = "Checking your playlists\u2026";
-                else playlistHint = "Add to a playlist";
-            }
-            SetToolTip(_playlistButton, playlistHint);
-
-            if (hasItem)
-            {
-                _playlistButton.CircleCheck = supported && containing > 0;
-            }
-            if (hasItem && !supported)
-            {
-                _likeButton.AccessibleName = "Liked Songs is available for tracks only";
-                _playlistButton.AccessibleName = "Playlists are available for tracks only";
-            }
-            else
-            {
-                _likeButton.AccessibleName = _likeState == true
-                    ? "Saved to Liked Songs"
-                    : "Add to Liked Songs";
-                _playlistButton.AccessibleName = PlaylistAccessibleName(containing, unknown);
+                likedItem.Enabled = canLike && !_likeBusy;
+                likedItem.Checked = liked;
+                likedItem.Text = _likeBusy ? "Liked Songs (updating\u2026)"
+                    : canLike && !_likeState.HasValue ? "Liked Songs (checking\u2026)" : "Liked Songs";
+                likedItem.ToolTipText = !_canLike ? "Reconnect Spotify in Settings to use Liked Songs"
+                    : liked ? "Remove from Liked Songs"
+                    : _likeState == false ? "Add to Liked Songs" : "Liked Songs status unknown";
             }
         }
 
-        public void ShowPlaylistMenu(IReadOnlyList<PlaylistInfo> playlists)
+        public void ShowPlaylistMenu(IReadOnlyList<PlaylistInfo> playlists, bool loadFailed = false)
         {
             if (IsDisposed || !Visible) return;
 
-            PopulatePlaylistMenu(playlists);
+            PopulatePlaylistMenu(playlists, loadFailed);
+            if (_playlistMenu.Visible) return;
             _menuOpen = true;
             _playlistMenu.Show(_playlistButton, new Point(0, _playlistButton.Height),
                 ToolStripDropDownDirection.BelowLeft);
@@ -607,17 +547,28 @@ namespace NowPlaying.Presentation.Forms
 
         // Split out of ShowPlaylistMenu so the checked state can be tested without showing a
         // window, and so a background membership read can repaint the checks while it is open.
-        internal void PopulatePlaylistMenu(IReadOnlyList<PlaylistInfo> playlists)
+        internal void PopulatePlaylistMenu(IReadOnlyList<PlaylistInfo> playlists, bool loadFailed = false)
         {
             // ToolStripItemCollection.Clear only detaches items without disposing them, and
             // ToolStripItem.Dispose only marks an item disposed while it still has an owner, so
             // dispose each old item while it is still in the collection.
-            while (_playlistMenu.Items.Count > 0)
+            int keep = _playlistMenu.Visible ? 1 : 0;
+            while (_playlistMenu.Items.Count > keep)
             {
-                _playlistMenu.Items[0].Dispose();
+                _playlistMenu.Items[keep].Dispose();
             }
             _playlistMenuBaseText.Clear();
-            if (playlists != null && playlists.Count > 0)
+            if (keep == 0)
+            {
+                var liked = new ToolStripMenuItem("Liked Songs");
+                liked.Click += delegate { Raise(LikeRequested); };
+                _playlistMenu.Items.Add(liked);
+            }
+            UpdateActionButtons();
+            if (!_canManagePlaylists) return;
+
+            _playlistMenu.Items.Add(new ToolStripSeparator());
+            if (playlists?.Count > 0)
             {
                 foreach (PlaylistInfo playlist in playlists)
                 {
@@ -654,11 +605,13 @@ namespace NowPlaying.Presentation.Forms
             }
             else
             {
-                var empty = new ToolStripMenuItem("No editable playlists");
+                var empty = new ToolStripMenuItem(loadFailed ? "Playlist list unavailable"
+                    : playlists == null ? "Loading playlists\u2026" : "No editable playlists");
                 empty.Enabled = false;
                 _playlistMenu.Items.Add(empty);
             }
 
+            if (playlists == null && !loadFailed) return;
             _playlistMenu.Items.Add(new ToolStripSeparator());
             var refresh = new ToolStripMenuItem("Refresh list");
             refresh.Click += delegate { Raise(PlaylistsRefreshRequested); };
@@ -736,8 +689,8 @@ namespace NowPlaying.Presentation.Forms
             if (!_info.SupportsLibraryActions)
             {
                 // Episodes, ads, API local files and other non-track items have no like or playlist
-                // state. Drop anything left from the previous item so the disabled buttons never
-                // show a stale heart or a green plus.
+                // state. Drop anything left from the previous item so the disabled button never
+                // shows a stale check.
                 if (_likeState != null) SetLikeState(null);
                 if (_playlistStates.Count > 0) SetPlaylistMembership(null);
             }

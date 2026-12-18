@@ -65,14 +65,6 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void BuildSearchQuery_CollapsesWhitespace()
-        {
-            var card = new TrackInfo { Title = "  Song  ", Artist = "Artist  " };
-
-            Assert.Equal("Song Artist", SpotifyClient.BuildSearchQuery(card));
-        }
-
-        [Fact]
         public void ParsePlaylistItemsPage_ReadsTheNewItemField()
         {
             const string json =

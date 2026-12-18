@@ -9,14 +9,17 @@ namespace NowPlaying.Infrastructure.Spotify
     // not mark the playlist's membership known-complete from partial ids.
     internal sealed class PlaylistTrackIdsResult
     {
-        public PlaylistTrackIdsResult(IEnumerable<string> trackIds, bool complete, bool truncated)
+        public PlaylistTrackIdsResult(IEnumerable<string> trackIds, bool complete, bool truncated,
+            IReadOnlyDictionary<string, string> recordingCodes = null)
         {
             TrackIds = new HashSet<string>(trackIds ?? Array.Empty<string>(), StringComparer.Ordinal);
             Complete = complete;
             Truncated = truncated || !complete;
+            RecordingCodes = recordingCodes;
         }
 
         public HashSet<string> TrackIds { get; }
+        public IReadOnlyDictionary<string, string> RecordingCodes { get; }
         public bool Complete { get; }
         public bool Truncated { get; }
     }

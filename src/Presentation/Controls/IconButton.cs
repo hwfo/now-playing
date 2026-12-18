@@ -84,8 +84,6 @@ namespace NowPlaying.Presentation.Controls
 
             if (_circleCheck)
             {
-                // Match the visual size of the 17 pt heart and plus glyphs. The old 22 px badge
-                // made the playlist button look much heavier than the heart next to it.
                 float diameter = Math.Max(8f * scale, Math.Min(Width, Height) - 7f * scale);
                 var circle = new RectangleF((Width - diameter) / 2f, (Height - diameter) / 2f,
                     diameter, diameter);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Serilog;
@@ -79,6 +80,7 @@ namespace NowPlaying.Presentation.Tray
         private string _resolveFailedKey;
         private DateTime _resolveRetryUtc = DateTime.MinValue;
         private int _resolveFailures;
+        private long _playbackEpoch;
 
         // A large playlist collection is indexed in batches. Opening the menu again continues
         // where the previous batch stopped, because each finished playlist is saved by snapshot.
@@ -90,6 +92,11 @@ namespace NowPlaying.Presentation.Tray
         private string _resolvedTrackId;
         private string _resolvedTrackKey;
         private string _resolvedTrackSource;
+        private string _resolvedRecordingCode;
+        private string _recordingLookupId;
+        private Task<string> _recordingCodeLookup;
+        private Task<string[]> _recordingLookup;
+        private DateTime _recordingRetryUtc;
         // Repeated poll and tray-icon failures are throttled so a persistent problem does not
         // write a log line every poll. A successful poll or icon creation resets the state so a
         // later failure is logged promptly again.
@@ -656,7 +663,6 @@ namespace NowPlaying.Presentation.Tray
         internal static LikeToggleMode PlanLikeToggle(bool? displayedState, bool? existingSaved)
         {
             if (displayedState == true) return LikeToggleMode.Remove;
-            if (displayedState == false) return LikeToggleMode.Add;
             return existingSaved == true ? LikeToggleMode.ReflectSaved : LikeToggleMode.Add;
         }
 
@@ -813,7 +819,8 @@ namespace NowPlaying.Presentation.Tray
 
                 bool sameTrack = _lastInfo != null &&
                                  _lastInfo.Key == info.Key &&
-                                 string.Equals(_lastInfo.Source, info.Source, StringComparison.Ordinal);
+                                 string.Equals(_lastInfo.Source, info.Source, StringComparison.Ordinal) &&
+                                 string.Equals(_lastInfo.SpotifyId, info.SpotifyId, StringComparison.Ordinal);
 
                 // Keep resolved values for the same track and the same source. Never carry a
                 // local-session cover into an API frame (or vice versa).
@@ -829,6 +836,7 @@ namespace NowPlaying.Presentation.Tray
                     // so it cannot hold the rate gate or fetch an album for a track that is no
                     // longer showing; the 1100 ms request spacing is kept by ReleaseYearLookup.
                     CancelYearLookup();
+                    ResetTrackResolution();
                     Log.Information("Now showing [{Source}] {Title} \u2014 {Artist}",
                         string.IsNullOrEmpty(info.Source) ? "none" : info.Source, info.Title, info.Artist);
                 }
@@ -1168,7 +1176,7 @@ namespace NowPlaying.Presentation.Tray
         // Starts a tracked like check for the current target. Returns null when the item is not
         // actionable/readable or has no resolved id, when the known state is still current, or
         // when a toggle is busy (in which case one recheck is queued by the tracker).
-        private LikeCheckTicket StartLikeCheck(TrackInfo info, bool force)
+        private LikeCheckTicket StartLikeCheck(TrackInfo info, bool force, bool refreshKnown = false)
         {
             if (IsUiSuppressed) return null;
             SyncLikeTarget(info);
@@ -1178,7 +1186,7 @@ namespace NowPlaying.Presentation.Tray
                 return null;
             }
             if (string.IsNullOrEmpty(MembershipTrackId(info))) return null;
-            LikeCheckTicket ticket = _likeState.BeginCheck(force);
+            LikeCheckTicket ticket = _likeState.BeginCheck(force, refreshKnown);
             return ticket;
         }
 
@@ -1198,7 +1206,7 @@ namespace NowPlaying.Presentation.Tray
 
         // Shared guard for the heart and the playlist plus: only a track Spotify can identify can
         // be liked or added to a playlist. Episodes, ads, API local files and idless API tracks are
-        // deliberately non-actionable; only a local-session track uses playback/search resolution.
+        // deliberately non-actionable; a local-session track needs confirmation from Spotify playback.
         internal static bool CanUseLibraryActions(TrackInfo info)
         {
             return info != null && info.SupportsLibraryActions;
@@ -1228,7 +1236,7 @@ namespace NowPlaying.Presentation.Tray
         // The playlist index answers from local data only. Reading every playlist on every
         // track change would exhaust the API quota, so a refresh is started from the playlist
         // menu, where the checks are actually shown.
-        private void UpdateMembershipState(TrackInfo info)
+        private void UpdateMembershipState(TrackInfo info, bool logResult = false)
         {
             if (IsUiSuppressed) return;
             if (!CanUseLibraryActions(info))
@@ -1252,7 +1260,27 @@ namespace NowPlaying.Presentation.Tray
                 return;
             }
 
-            _form.SetPlaylistMembership(_membership.GetStates(_playlists.Snapshot(), trackId));
+            List<PlaylistInfo> playlists = _playlists.Snapshot();
+            if (playlists.Count > 0 && _form.Visible)
+            {
+                GetRecordingLookup(trackId);
+            }
+            string[] releases = CurrentRecordingIds(trackId);
+            Dictionary<string, PlaylistMembershipState> states =
+                _membership.GetStates(playlists, releases, CurrentRecordingCode(trackId));
+            _form.SetPlaylistMembership(states);
+            if (logResult)
+            {
+                int containing = 0;
+                int unknown = 0;
+                foreach (PlaylistMembershipState state in states.Values)
+                {
+                    if (state == PlaylistMembershipState.KnownContains) containing++;
+                    if (state == PlaylistMembershipState.Unknown) unknown++;
+                }
+                Log.Information("Playlist membership for Spotify track {TrackId}: {Containing} of {Listed} editable playlists contain it; {Unknown} unknown",
+                    trackId, containing, states.Count, unknown);
+            }
         }
 
         // In local-session mode the card has no Spotify id. Resolve it once per track so the
@@ -1271,6 +1299,114 @@ namespace NowPlaying.Presentation.Tray
             if (!string.Equals(info.Key, _resolvedTrackKey, StringComparison.Ordinal)) return false;
             return string.Equals(info.Source ?? string.Empty, _resolvedTrackSource ?? string.Empty,
                 StringComparison.Ordinal);
+        }
+
+        private async Task<string> ResolveLibraryTrackIdAsync(TrackInfo info)
+        {
+            string cachedId = MembershipTrackId(info);
+            if (!string.IsNullOrEmpty(cachedId)) return cachedId;
+
+            long accountEpoch = GetAccountCacheEpoch();
+            long playbackEpoch = _playbackEpoch;
+            string foundId = await _spotify.FindTrackIdAsync(info);
+            if (IsUiSuppressed || !IsStillCurrent(info) ||
+                playbackEpoch != _playbackEpoch || accountEpoch != GetAccountCacheEpoch() ||
+                !_spotify.IsConnected) return null;
+
+            if (IsResolvedFor(info)) return _resolvedTrackId;
+            if (string.IsNullOrEmpty(foundId)) return null;
+
+            _resolvedTrackId = foundId;
+            _resolvedTrackKey = info.Key;
+            _resolvedTrackSource = info.Source;
+            _resolvedRecordingCode = info.RecordingCode;
+            _resolveFailedKey = null;
+            _resolveFailures = 0;
+            _resolveRetryUtc = DateTime.MinValue;
+            _dispatchWarnings.ResetCategory("local library resolution");
+            Log.Information("Resolved local track {Title} to Spotify id {TrackId}", info.Title, foundId);
+            return foundId;
+        }
+
+        private Task<string[]> GetRecordingLookup(string trackId)
+        {
+            if (string.Equals(_recordingLookupId, trackId, StringComparison.Ordinal) &&
+                _recordingLookup != null &&
+                (!_recordingLookup.IsCompletedSuccessfully || _recordingLookup.Result != null ||
+                 DateTime.UtcNow < _recordingRetryUtc))
+            {
+                return _recordingLookup;
+            }
+            string recordingCode = CurrentRecordingCode(trackId);
+            if (!_spotify.IsConnected || _spotify.IsRateLimited)
+            {
+                return Task.FromResult<string[]>(null);
+            }
+
+            _recordingLookupId = trackId;
+            _recordingRetryUtc = DateTime.UtcNow.AddMinutes(1);
+            var codeLookup = !string.IsNullOrEmpty(recordingCode)
+                ? Task.FromResult(recordingCode)
+                : _spotify.GetRecordingCodeAsync(trackId);
+            _recordingCodeLookup = codeLookup;
+            var lookup = FindRecordingReleasesAsync(trackId, codeLookup);
+            _recordingLookup = lookup;
+            if (string.IsNullOrEmpty(recordingCode))
+            {
+                ObserveBackground(ApplyRecordingCodeAsync(trackId, codeLookup), "resolving Spotify recording code");
+            }
+            ObserveBackground(ApplyRecordingReleasesAsync(trackId, lookup), "resolving Spotify recording releases");
+            return lookup;
+        }
+
+        private async Task<string[]> FindRecordingReleasesAsync(string trackId, Task<string> codeLookup)
+        {
+            string code = await codeLookup;
+            if (code == null || IsUiSuppressed || !ReferenceEquals(_recordingCodeLookup, codeLookup) ||
+                MembershipTrackId(_lastInfo) != trackId) return null;
+
+            return await _spotify.GetRecordingReleasesAsync(trackId, code);
+        }
+
+        private string[] CurrentRecordingIds(string trackId)
+        {
+            return (_recordingLookupId == trackId && _recordingLookup?.IsCompletedSuccessfully == true
+                ? _recordingLookup.Result : null) ?? new[] { trackId };
+        }
+
+        private string CurrentRecordingCode(string trackId)
+        {
+            string code = IsResolvedFor(_lastInfo) ? _resolvedRecordingCode : _lastInfo.RecordingCode;
+            if (!string.IsNullOrEmpty(code)) return code;
+            return _recordingLookupId == trackId && _recordingCodeLookup?.IsCompletedSuccessfully == true
+                ? _recordingCodeLookup.Result : null;
+        }
+
+        private string[] LikedSongsCandidates(string trackId)
+        {
+            HashSet<string> cachedIds = _membership.GetRecordingTrackIds(_playlists.Snapshot(), CurrentRecordingCode(trackId));
+            return new[] { trackId }.Concat(cachedIds).Concat(CurrentRecordingIds(trackId))
+                .Distinct(StringComparer.Ordinal).ToArray();
+        }
+
+        private async Task ApplyRecordingCodeAsync(string trackId, Task<string> lookup)
+        {
+            string code = await lookup;
+            if (string.IsNullOrEmpty(code) || IsUiSuppressed ||
+                !ReferenceEquals(_recordingCodeLookup, lookup) || MembershipTrackId(_lastInfo) != trackId) return;
+
+            UpdateMembershipState(_lastInfo, logResult: true);
+        }
+
+        private async Task ApplyRecordingReleasesAsync(string trackId, Task<string[]> lookup)
+        {
+            string[] releases = await lookup;
+            if (releases == null || releases.Length < 2 || IsUiSuppressed ||
+                !ReferenceEquals(_recordingLookup, lookup) || MembershipTrackId(_lastInfo) != trackId) return;
+
+            Log.Information("Spotify recording for {TrackId} has alternate releases {ReleaseIds}",
+                trackId, string.Join(", ", releases.Skip(1)));
+            UpdateMembershipState(_lastInfo, logResult: true);
         }
 
         private static string TrackStateKey(TrackInfo info)
@@ -1314,6 +1450,7 @@ namespace NowPlaying.Presentation.Tray
             if (IsUiSuppressed || !CanUseLibraryActions(info) || !_spotify.IsConnected) return;
             string key = TrackStateKey(info);
             long accountEpoch = GetAccountCacheEpoch();
+            long playbackEpoch = _playbackEpoch;
             try
             {
                 if (!immediate)
@@ -1325,14 +1462,14 @@ namespace NowPlaying.Presentation.Tray
                     if (!LocalTrackResolvePolicy.ShouldStartDelayedResolve(IsUiSuppressed,
                             _spotify.IsConnected, IsStillCurrent(info),
                             string.Equals(_resolvingTrackKey, key, StringComparison.Ordinal)) ||
-                        accountEpoch != GetAccountCacheEpoch())
+                        playbackEpoch != _playbackEpoch || accountEpoch != GetAccountCacheEpoch())
                     {
                         return;
                     }
                 }
 
-                string trackId = await _spotify.FindTrackIdAsync(info);
-                if (IsUiSuppressed || !IsStillCurrent(info)) return;
+                string trackId = await ResolveLibraryTrackIdAsync(info);
+                if (IsUiSuppressed || !IsStillCurrent(info) || playbackEpoch != _playbackEpoch) return;
                 if (accountEpoch != GetAccountCacheEpoch() || !_spotify.IsConnected)
                 {
                     // The account/connection changed while resolving; do not cache an old account's
@@ -1341,22 +1478,17 @@ namespace NowPlaying.Presentation.Tray
                 }
                 if (string.IsNullOrEmpty(trackId))
                 {
+                    _dispatchWarnings.LogOnce("local library resolution|" + key,
+                        () => Log.Warning("Spotify playback did not confirm local track {Title} by {Artist}; library status is unknown",
+                            info.Title, info.Artist));
                     MarkResolveFailed(key);
                     return;
                 }
 
-                _resolveFailedKey = null;
-                _resolveFailures = 0;
-                _resolveRetryUtc = DateTime.MinValue;
-                _resolvedTrackId = trackId;
-                _resolvedTrackKey = info.Key;
-                _resolvedTrackSource = info.Source;
-                info.SpotifyId = trackId;
                 await _cache.PutAsync(info);
                 if (IsUiSuppressed || !IsStillCurrent(info) ||
-                    accountEpoch != GetAccountCacheEpoch() || !_spotify.IsConnected) return;
-                Log.Information("Resolved local track {Title} to Spotify id {TrackId}",
-                    info.Title, trackId);
+                    playbackEpoch != _playbackEpoch || accountEpoch != GetAccountCacheEpoch() ||
+                    !_spotify.IsConnected) return;
                 UpdateMembershipState(_lastInfo);
 
                 // The resolved id changes the like target (empty -> trackId), invalidating any
@@ -1369,6 +1501,7 @@ namespace NowPlaying.Presentation.Tray
 
                 if (string.Equals(_scanAfterResolveKey, key, StringComparison.Ordinal) &&
                     !IsUiSuppressed && IsStillCurrent(info) &&
+                    playbackEpoch == _playbackEpoch &&
                     accountEpoch == GetAccountCacheEpoch() && _spotify.IsConnected)
                 {
                     _scanAfterResolveKey = null;
@@ -1378,7 +1511,7 @@ namespace NowPlaying.Presentation.Tray
             catch (Exception ex)
             {
                 Log.Warning(ex, "Could not resolve the local track for the library state");
-                if (accountEpoch == GetAccountCacheEpoch() && !IsUiSuppressed)
+                if (accountEpoch == GetAccountCacheEpoch() && playbackEpoch == _playbackEpoch && !IsUiSuppressed)
                 {
                     MarkResolveFailed(key);
                 }
@@ -1387,7 +1520,7 @@ namespace NowPlaying.Presentation.Tray
             {
                 // A cache clear resets these fields for the new account immediately; an old
                 // resolution finishing later must not clear a new resolution's state.
-                if (accountEpoch == GetAccountCacheEpoch())
+                if (accountEpoch == GetAccountCacheEpoch() && playbackEpoch == _playbackEpoch)
                 {
                     if (string.Equals(_resolvingTrackKey, key, StringComparison.Ordinal))
                     {
@@ -1415,8 +1548,8 @@ namespace NowPlaying.Presentation.Tray
         }
 
         // The heart is only accurate when the Web API supplied a track id. In local-session mode
-        // the id is resolved first. A check runs only while the current state is unknown; the
-        // tracker invalidates stale results and queues one recheck when a toggle was busy. A
+        // the id is resolved first. A check runs while the state is unknown or stale on a visible
+        // card; the tracker invalidates stale results and queues one recheck after a busy toggle. A
         // null/failed check leaves the state unknown so a later poll or refresh can retry.
         private void UpdateLikeState(TrackInfo info)
         {
@@ -1429,7 +1562,7 @@ namespace NowPlaying.Presentation.Tray
                 return;
             }
             if (EnsureLocalTrackIdForLike(info)) return;
-            LikeCheckTicket ticket = StartLikeCheck(info, force: false);
+            LikeCheckTicket ticket = StartLikeCheck(info, force: false, refreshKnown: _form.Visible);
             if (ticket != null)
             {
                 ObserveBackground(CheckLikeStateAsync(ticket), "checking Liked Songs");
@@ -1446,17 +1579,20 @@ namespace NowPlaying.Presentation.Tray
             if (!CanUseLibraryActions(info)) return false;
             if (!string.IsNullOrEmpty(MembershipTrackId(info))) return false;
             if (!string.Equals(info.Source, "local", StringComparison.Ordinal)) return false;
+            SyncLikeTarget(info);
             QueueLocalTrackResolution(info, false);
             return true;
         }
 
         private async Task CheckLikeStateAsync(LikeCheckTicket ticket)
         {
-            bool? saved = await _spotify.IsTrackSavedAsync(ticket.SpotifyId);
-            if (IsUiSuppressed) return;
+            if (_form.Visible) await GetRecordingLookup(ticket.SpotifyId);
+            if (IsUiSuppressed || MembershipTrackId(_lastInfo) != ticket.SpotifyId ||
+                _likeState.Generation != ticket.Generation) return;
+            var (saved, savedId) = await _spotify.ReadSavedReleaseAsync(LikedSongsCandidates(ticket.SpotifyId));
             try
             {
-                ApplyLikeCheckResult(ticket, saved);
+                ApplyLikeCheckResult(ticket, saved, savedId);
             }
             catch (Exception ex)
             {
@@ -1464,12 +1600,13 @@ namespace NowPlaying.Presentation.Tray
             }
         }
 
-        private void ApplyLikeCheckResult(LikeCheckTicket ticket, bool? saved)
+        private void ApplyLikeCheckResult(LikeCheckTicket ticket, bool? saved, string savedId)
         {
             if (IsUiSuppressed) return;
             // Reflect any target/connection change that happened while the request was in flight;
             // that bumps the generation and makes this ticket stale.
             SyncLikeTarget(_lastInfo);
+            bool? previous = _likeState.KnownSaved;
             LikeCheckApply outcome = _likeState.ApplyCheckResult(ticket, saved);
             if (outcome == LikeCheckApply.Stale) return;
             if (outcome == LikeCheckApply.Unknown)
@@ -1480,6 +1617,11 @@ namespace NowPlaying.Presentation.Tray
             if (_likeState.KnownSaved.HasValue)
             {
                 _form.SetLikeState(_likeState.KnownSaved.Value);
+                if (previous != saved)
+                {
+                    Log.Information("Spotify Liked Songs state for track {TrackId}: saved={Saved}, saved release={SavedTrackId}",
+                        ticket.SpotifyId, saved, savedId);
+                }
             }
         }
 
@@ -1490,16 +1632,13 @@ namespace NowPlaying.Presentation.Tray
             if (info == null || !info.HasSession) return;
             if (!CanUseLibraryActions(info))
             {
-                // The heart is disabled for non-tracks. Routine actions stay silent; a forced click
-                // must not search for or mutate a different track.
+                // A forced click must not search for or mutate a different track.
                 Log.Information("Ignoring a like request for a non-actionable item ({Kind})", info.ItemKind);
                 return;
             }
 
             if (!_spotify.IsConnected || !_spotify.CanManageLibrary)
             {
-                // The heart is disabled in this state. Routine library actions never raise a
-                // notification; Windows notifications are kept for urgent problems only.
                 Log.Information("Ignoring a like request without a connected account with library permissions");
                 return;
             }
@@ -1514,33 +1653,39 @@ namespace NowPlaying.Presentation.Tray
             _form.SetLikeBusy(true);
             bool accepted = false;
             bool add = false;
-            bool alreadySaved = false;
+            bool alreadyInRequestedState = false;
+            bool recheckReleases = false;
             bool hasFailure = false;
             SpotifyActionOutcome failure = SpotifyActionOutcome.Rejected;
             Exception error = null;
 
             try
             {
-                string trackId = await _spotify.FindTrackIdAsync(info);
-                if (IsUiSuppressed) return;
+                string trackId = await ResolveLibraryTrackIdAsync(info);
+                if (IsUiSuppressed || !IsStillCurrent(info)) return;
                 if (string.IsNullOrEmpty(trackId))
                 {
                     if (_likeState.IsToggleCurrent(ticket))
                     {
-                        ShowBalloon("Now Playing", "Couldn't find this song on Spotify.", ToolTipIcon.Warning);
+                        Log.Error("Could not resolve {Title} by {Artist} for the Liked Songs action",
+                            info.Title, info.Artist);
+                        ShowBalloon("Now Playing", "Spotify hasn't confirmed the track shown on the card. Try again shortly.",
+                            ToolTipIcon.Warning);
                     }
                     return;
                 }
-                if (!IsStillCurrent(info)) return;
                 if (!_likeState.BindToggleTrackId(ticket, trackId)) return;
+                UpdateMembershipState(_lastInfo);
 
                 bool? displayed = ticket.DisplayedState;
                 bool? existing = null;
-                if (displayed == null)
+                string savedId = null;
+                string[] matchingReleases = await GetRecordingLookup(trackId);
+                if (IsUiSuppressed || !_likeState.IsToggleCurrent(ticket)) return;
+                string[] releases = LikedSongsCandidates(trackId);
+                if (displayed != false || releases.Length > 1)
                 {
-                    // In local-session mode the saved state was never checked. The first click only
-                    // adds: a track that turns out to be saved must not be removed by accident.
-                    existing = await _spotify.IsTrackSavedAsync(trackId);
+                    (existing, savedId) = await _spotify.ReadSavedReleaseAsync(releases);
                     if (IsUiSuppressed) return;
                     if (!_likeState.IsToggleCurrent(ticket)) return;
                 }
@@ -1551,14 +1696,28 @@ namespace NowPlaying.Presentation.Tray
                     // Already saved: reflect it without issuing a remove.
                     accepted = true;
                     add = true;
-                    alreadySaved = true;
+                    alreadyInRequestedState = true;
                 }
                 else
                 {
                     add = mode == LikeToggleMode.Add;
-                    SpotifyActionOutcome outcome = await _spotify.SetTrackSavedAsync(trackId, add);
+                    if (!add && savedId == null)
+                    {
+                        if (existing == false && matchingReleases != null)
+                        {
+                            accepted = true;
+                            alreadyInRequestedState = true;
+                            return;
+                        }
+                        Log.Error("Could not verify the saved release for Spotify track {TrackId}; not removing it", trackId);
+                        hasFailure = true;
+                        if (_spotify.IsRateLimited) failure = SpotifyActionOutcome.RateLimited;
+                        return;
+                    }
+                    SpotifyActionOutcome outcome = await _spotify.SetTrackSavedAsync(add ? trackId : savedId, add);
                     if (IsUiSuppressed) return;
                     accepted = outcome == SpotifyActionOutcome.Accepted;
+                    recheckReleases = accepted && !add && releases.Length > 1;
                     if (!accepted)
                     {
                         failure = outcome;
@@ -1580,8 +1739,8 @@ namespace NowPlaying.Presentation.Tray
                     try
                     {
                         _form.SetLikeBusy(false);
-                        ApplyLikeToggleOutcome(outcome, info, add, alreadySaved, accepted,
-                            hasFailure, failure, error);
+                        ApplyLikeToggleOutcome(outcome, info, add, alreadyInRequestedState, accepted,
+                            hasFailure, failure, error, recheckReleases);
                     }
                     catch (Exception ex)
                     {
@@ -1596,16 +1755,16 @@ namespace NowPlaying.Presentation.Tray
         // old track; after busy clears, one tracked recheck is started when the state is unknown
         // or a refresh was skipped while the toggle was in flight.
         private void ApplyLikeToggleOutcome(LikeToggleOutcome outcome, TrackInfo info, bool add,
-            bool alreadySaved, bool accepted, bool hasFailure, SpotifyActionOutcome failure,
-            Exception error)
+            bool alreadyInRequestedState, bool accepted, bool hasFailure, SpotifyActionOutcome failure,
+            Exception error, bool recheckReleases)
         {
             if (IsUiSuppressed) return;
             if (outcome.Applied)
             {
                 if (outcome.KnownSaved.HasValue) _form.SetLikeState(outcome.KnownSaved.Value);
-                if (alreadySaved)
+                if (alreadyInRequestedState)
                 {
-                    Log.Information("{Title} is already in Liked Songs", info.Title);
+                    Log.Information("{Title} is {State} in Liked Songs", info.Title, add ? "already" : "no longer");
                 }
                 else
                 {
@@ -1632,7 +1791,7 @@ namespace NowPlaying.Presentation.Tray
                 Log.Information("Ignoring a stale like result for a previous track or connection");
             }
 
-            if (outcome.ShouldRecheck)
+            if (outcome.ShouldRecheck || (outcome.Applied && recheckReleases))
             {
                 RefreshLikeStateNow(_lastInfo);
             }
@@ -1640,7 +1799,7 @@ namespace NowPlaying.Presentation.Tray
 
         private async void ShowPlaylists(bool forceRefresh)
         {
-            if (_playlistsLoading || IsUiSuppressed) return;
+            if (IsUiSuppressed) return;
             if (!CanUseLibraryActions(_lastInfo))
             {
                 Log.Information("Ignoring a playlist request for a non-actionable item");
@@ -1648,18 +1807,24 @@ namespace NowPlaying.Presentation.Tray
             }
             if (!CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists))
             {
-                // The plus is disabled in this state. Opening the playlist menu is a routine
-                // action and must not raise a Windows notification.
-                Log.Information("Ignoring a playlist request without a connected account with playlist permissions");
+                if (CanReadLikeState(_spotify.IsConnected, _spotify.CanManageLibrary))
+                {
+                    RefreshLikeStateNow(_lastInfo);
+                    _form.ShowPlaylistMenu(null);
+                }
                 return;
             }
 
             List<PlaylistInfo> cached = _playlists.Snapshot();
-            if (!forceRefresh && cached.Count > 0 && _playlists.IsFresh(DateTime.UtcNow))
+            if (!_playlistsLoading && !forceRefresh && cached.Count > 0 && _playlists.IsFresh(DateTime.UtcNow))
             {
                 ShowPlaylistMenuAndRefresh(cached);
                 return;
             }
+
+            RefreshLikeStateNow(_lastInfo);
+            _form.ShowPlaylistMenu(null);
+            if (_playlistsLoading) return;
 
             long accountEpoch = GetAccountCacheEpoch();
             _playlistsLoading = true;
@@ -1678,6 +1843,9 @@ namespace NowPlaying.Presentation.Tray
                 }
                 if (fetched == null)
                 {
+                    Log.Warning("Could not refresh the editable Spotify playlist list; {CachedCount} cached playlists available",
+                        cached.Count);
+                    if (!_form.PlaylistMenu.Visible) return;
                     if (cached.Count > 0)
                     {
                         ShowPlaylistMenuAndRefresh(cached);
@@ -1686,6 +1854,7 @@ namespace NowPlaying.Presentation.Tray
                     }
                     else
                     {
+                        _form.ShowPlaylistMenu(null, loadFailed: true);
                         ShowBalloon("Now Playing", "Could not load your playlists from Spotify.",
                             ToolTipIcon.Warning);
                     }
@@ -1699,13 +1868,15 @@ namespace NowPlaying.Presentation.Tray
                 {
                     _membership.Prune(PlaylistIds(fetched));
                 }
-                ShowPlaylistMenuAndRefresh(fetched);
+                if (_form.PlaylistMenu.Visible) ShowPlaylistMenuAndRefresh(fetched);
+                else UpdateMembershipState(_lastInfo);
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "Loading the playlists failed");
                 if (!IsUiSuppressed && accountEpoch == GetAccountCacheEpoch())
                 {
+                    if (_form.PlaylistMenu.Visible) _form.ShowPlaylistMenu(null, loadFailed: true);
                     ShowBalloon("Now Playing", "Could not load your playlists from Spotify.",
                         ToolTipIcon.Warning);
                 }
@@ -1725,10 +1896,11 @@ namespace NowPlaying.Presentation.Tray
                 // The track changed to a non-actionable item while the list was loading; do not
                 // open a playlist menu for it, and clear any stale checks.
                 UpdateMembershipState(info);
+                _form.PlaylistMenu.Close();
                 return;
             }
             RefreshLikeStateNow(info);
-            UpdateMembershipState(info);
+            UpdateMembershipState(info, logResult: true);
             _form.ShowPlaylistMenu(playlists);
 
             // Show the cached checks immediately, then fill in the playlists whose snapshot_id
@@ -1737,20 +1909,11 @@ namespace NowPlaying.Presentation.Tray
             if (!CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists)) return;
             if (info == null || !info.HasSession) return;
 
-            if (!string.IsNullOrEmpty(info.SpotifyId))
-            {
-                ObserveBackground(RefreshMembershipAsync(playlists), "refreshing playlist membership");
-                return;
-            }
-
-            // The Windows media session does not expose a Spotify track id. Resolve it the same
-            // way the heart and the add action do, then fill in the checks and scan changed
-            // playlists. If a resolve is already running, it will pick up the scan request.
-            if (IsResolvedFor(info))
+            if (!string.IsNullOrEmpty(MembershipTrackId(info)))
             {
                 ObserveBackground(RefreshMembershipAsync(playlists), "refreshing playlist membership");
             }
-            else
+            else if (string.Equals(info.Source, "local", StringComparison.Ordinal))
             {
                 QueueLocalTrackResolution(info, true);
             }
@@ -1788,7 +1951,7 @@ namespace NowPlaying.Presentation.Tray
                     outcome = await RunMembershipScanAsync(
                         playlists,
                         MembershipPlaylistsPerRefresh,
-                        playlist => _membership.HasCompleteData(playlist.Id, playlist.SnapshotId),
+                        playlist => _membership.HasCompleteData(playlist.Id, playlist.SnapshotId, requireRecordingCodes: true),
                         playlist => _membership.GetGeneration(playlist.Id),
                         playlist => _spotify.GetPlaylistTrackIdsAsync(playlist.Id),
                         (playlist, generation, read) =>
@@ -1805,7 +1968,7 @@ namespace NowPlaying.Presentation.Tray
                             // stays and a later scan confirms it instead of this stale result erasing
                             // it. Incomplete/truncated reads are filtered out before this callback.
                             if (!_membership.Update(playlist.Id, playlist.SnapshotId, read.TrackIds, generation,
-                                    membershipEpoch, persist: false))
+                                    membershipEpoch, persist: false, recordingCodes: read.RecordingCodes))
                             {
                                 return false;
                             }
@@ -1853,6 +2016,11 @@ namespace NowPlaying.Presentation.Tray
                         }
                     }
                     if (aborted) break;
+                }
+                if (dirty && !IsUiSuppressed && accountEpoch == GetAccountCacheEpoch())
+                {
+                    UpdateMembershipState(_lastInfo, logResult: true);
+                    RefreshLikeStateNow(_lastInfo);
                 }
             }
             catch (Exception ex)
@@ -1926,6 +2094,7 @@ namespace NowPlaying.Presentation.Tray
             if (string.IsNullOrEmpty(playlist.Id)) return;
             long accountEpoch = GetAccountCacheEpoch();
             long membershipEpoch = _membership.GetEpoch();
+            long playbackEpoch = _playbackEpoch;
             // The epoch is part of the in-flight key: an action for the previous account must not
             // block the same playlist id on the new account, and its finally must not remove the
             // new account's guard.
@@ -1933,8 +2102,8 @@ namespace NowPlaying.Presentation.Tray
             if (!_playlistActions.Add(actionKey)) return;
             try
             {
-                string trackId = await _spotify.FindTrackIdAsync(info);
-                if (IsUiSuppressed) return;
+                string trackId = await ResolveLibraryTrackIdAsync(info);
+                if (IsUiSuppressed || !IsStillCurrent(info) || playbackEpoch != _playbackEpoch) return;
                 if (accountEpoch != GetAccountCacheEpoch() ||
                     membershipEpoch != _membership.GetEpoch() ||
                     !CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists))
@@ -1944,34 +2113,43 @@ namespace NowPlaying.Presentation.Tray
                 }
                 if (string.IsNullOrEmpty(trackId))
                 {
-                    ShowBalloon("Now Playing", "Couldn't find this song on Spotify.", ToolTipIcon.Warning);
+                    Log.Error("Could not resolve {Title} by {Artist} for the playlist action on {PlaylistId}",
+                        info.Title, info.Artist, playlist.Id);
+                    ShowBalloon("Now Playing", "Spotify hasn't confirmed the track shown on the card. Try again shortly.",
+                        ToolTipIcon.Warning);
                     return;
                 }
-                if (!IsStillCurrent(info)) return;
+                if (string.IsNullOrEmpty(CurrentRecordingCode(trackId))) await GetRecordingLookup(trackId);
+                if (IsUiSuppressed || !IsStillCurrent(info) || accountEpoch != GetAccountCacheEpoch() ||
+                    membershipEpoch != _membership.GetEpoch() ||
+                    playbackEpoch != _playbackEpoch ||
+                    MembershipTrackId(_lastInfo) != trackId ||
+                    !CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists)) return;
 
                 PlaylistInfo listed = FindListedPlaylist(playlist.Id) ?? playlist;
-                PlaylistMembershipState current =
-                    _membership.GetState(listed.Id, listed.SnapshotId, trackId);
+                string recordingCode = CurrentRecordingCode(trackId);
+                var (current, listedTrackId) = _membership.GetRecordingState(listed, CurrentRecordingIds(trackId), recordingCode);
                 PlaylistToggleAction action = PlaylistTogglePolicy.Decide(choice.State, current);
 
-                if (action == PlaylistToggleAction.Resolve)
+                if (action == PlaylistToggleAction.Resolve ||
+                    (action == PlaylistToggleAction.Remove && current == PlaylistMembershipState.Unknown))
                 {
                     // The clicked item was unknown (or became unknown before the click arrived).
                     // Read that playlist first; never issue an add against unknown membership.
                     await ResolvePlaylistMembershipAsync(listed);
                     return;
                 }
-                if (action == PlaylistToggleAction.None)
+                if (action == PlaylistToggleAction.None ||
+                    (action == PlaylistToggleAction.Remove && listedTrackId == null))
                 {
-                    // A scan learned the track is already there after the menu was drawn; do not
-                    // add a duplicate. Refresh the menu so it shows the check the user now has.
-                    Log.Information("Playlist {Playlist} already contains the current track; not adding a duplicate",
-                        playlist.Name);
+                    Log.Information("Membership for {Title} in {Playlist} changed before the click; not changing it",
+                        info.Title, playlist.Name);
                     UpdateMembershipState(_lastInfo);
                     return;
                 }
 
                 bool remove = action == PlaylistToggleAction.Remove;
+                if (remove) trackId = listedTrackId;
                 PlaylistMutationResult result = remove
                     ? await _spotify.RemoveTrackFromPlaylistAsync(playlist.Id, trackId)
                     : await _spotify.AddTrackToPlaylistAsync(playlist.Id, trackId);
@@ -1996,7 +2174,7 @@ namespace NowPlaying.Presentation.Tray
                     }
                     else
                     {
-                        _membership.AddTrack(playlist.Id, trackId, result.SnapshotId);
+                        _membership.AddTrack(playlist.Id, trackId, result.SnapshotId, recordingCode);
                         Log.Information("Added {Title} to the playlist {Playlist}",
                             info.Title, playlist.Name);
                     }
@@ -2078,9 +2256,10 @@ namespace NowPlaying.Presentation.Tray
                     return;
                 }
                 if (_membership.Update(playlist.Id, playlist.SnapshotId, read.TrackIds, generation,
-                        membershipEpoch))
+                        membershipEpoch, recordingCodes: read.RecordingCodes))
                 {
                     UpdateMembershipState(_lastInfo);
+                    RefreshLikeStateNow(_lastInfo);
                 }
             }
             catch (Exception ex)
@@ -2204,6 +2383,7 @@ namespace NowPlaying.Presentation.Tray
         {
             return _lastInfo != null &&
                    string.Equals(_lastInfo.Key, info.Key, StringComparison.Ordinal) &&
+                   string.Equals(_lastInfo.SpotifyId, info.SpotifyId, StringComparison.Ordinal) &&
                    string.Equals(_lastInfo.Source ?? string.Empty, info.Source ?? string.Empty,
                        StringComparison.Ordinal);
         }
@@ -2501,17 +2681,7 @@ namespace NowPlaying.Presentation.Tray
                 Log.Warning(ex, "Could not clear the cached playlist membership");
             }
 
-            // A resolved local track id, a pending resolution/scan and retry state are tied to the
-            // previous account's library data. Resolutions already in flight capture the epoch and
-            // will not write these fields (or cache their id) after the clear.
-            _resolvedTrackId = null;
-            _resolvedTrackKey = null;
-            _resolvedTrackSource = null;
-            _resolvingTrackKey = null;
-            _scanAfterResolveKey = null;
-            _resolveFailedKey = null;
-            _resolveRetryUtc = DateTime.MinValue;
-            _resolveFailures = 0;
+            ResetTrackResolution();
             _prefetchedForTrackKey = null;
 
             // Do not leave the previous account's playlist names or checks on screen.
@@ -2539,6 +2709,7 @@ namespace NowPlaying.Presentation.Tray
             if (IsUiSuppressed) return;
             _lastEventPollUtc = DateTime.MinValue;
             _pollPending = false;
+            ResetTrackResolution();
             _lastInfo = TrackInfo.Empty();
             _apiGapHeld = false;
             _prefetchedForTrackKey = null;
@@ -2547,6 +2718,23 @@ namespace NowPlaying.Presentation.Tray
             UpdateTray(_lastInfo);
             Log.Information("Metadata source changed to: {Source}",
                 useApi ? "Spotify Web API" : "Windows media session");
+        }
+
+        private void ResetTrackResolution()
+        {
+            _playbackEpoch++;
+            _resolvedTrackId = null;
+            _resolvedTrackKey = null;
+            _resolvedTrackSource = null;
+            _resolvedRecordingCode = null;
+            _recordingLookupId = null;
+            _recordingCodeLookup = null;
+            _recordingLookup = null;
+            _resolvingTrackKey = null;
+            _scanAfterResolveKey = null;
+            _resolveFailedKey = null;
+            _resolveRetryUtc = DateTime.MinValue;
+            _resolveFailures = 0;
         }
 
         private void RefreshMenuChecks()

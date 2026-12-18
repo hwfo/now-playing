@@ -48,7 +48,7 @@ namespace NowPlaying.Presentation.Controls
         // controls never own (or double-dispose) a Font. IconButton's default and the card's
         // heart/plus glyphs, plus the tray menu's bold "Show now playing" item, use these.
         public static readonly Font IconFont = MakeFont("Segoe UI", 10f, FontStyle.Regular);
-        public static readonly Font SymbolFont = MakeFont("Segoe UI Symbol", 17f, FontStyle.Regular);
+        public static readonly Font SymbolFont = MakeFont("Segoe UI Symbol", 19f, FontStyle.Regular);
         public static readonly Font BodyBoldFont = MakeFont("Segoe UI", 9.5f, FontStyle.Bold);
 
         private static Font MakeFont(string family, float size, FontStyle style)
