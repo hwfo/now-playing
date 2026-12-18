@@ -3,6 +3,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using Serilog;
 using Serilog.Core;
 using Serilog.Debugging;
@@ -11,21 +15,193 @@ using Xunit;
 
 namespace NowPlaying.Tests
 {
+    /// <summary>
+    /// Verifies rolling files, suppression, and the runtime failure paths that write to them.
+    /// Provider requests use stub HTTP and persistence uses temporary paths; native UI behavior
+    /// is covered separately by the relevant policy tests.
+    /// </summary>
+    [Collection("Process logger")]
     public sealed class LoggingTests
     {
         private static readonly DateTime Start = new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc);
 
         [Fact]
-        public void Create_WritesTimestampedDailyLogLine()
+        public void StartupFault_IsLoggedBeforePropagating()
+        {
+            using var temp = new TempDirectory();
+            using (Logger logger = Logging.Create(temp.Path))
+            {
+                var failure = new IOException("diagnostic output is not writable");
+                Assert.Same(failure, Assert.Throws<IOException>(() =>
+                    Program.RunWithFatalLogging(() => throw failure, logger)));
+            }
+
+            string text = File.ReadAllText(SingleLogFile(temp));
+            Assert.Contains("[FTL]  Now Playing startup, diagnostic or message loop terminated", text);
+            Assert.Contains("diagnostic output is not writable", text);
+        }
+
+        [Fact]
+        public async Task SpotifyLibraryRead_LogsRetryAndForbiddenStatusAndTreatsMalformedStateAsUnknown()
+        {
+            using var capture = new ProcessLogCapture();
+            const string token = "{\"access_token\":\"synthetic-bearer-secret\"}";
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(token)
+                .Enqueue(HttpStatusCode.Unauthorized)
+                .EnqueueJson(token)
+                .Enqueue(HttpStatusCode.Forbidden, "{\"error\":\"synthetic-response-secret\"}")
+                .EnqueueJson("[\"synthetic-payload-secret\"]")
+                .EnqueueJson("[false]")
+                .EnqueueJson("[\"synthetic-payload-secret\"]");
+            var config = new AppConfig { SpotifyClientId = "test-client" };
+            config.SetRefreshToken("synthetic-refresh-secret");
+            using var spotify = new SpotifyClient(config, null, handler, new StubTimeProvider(Start));
+
+            Assert.Null(await spotify.IsTrackSavedAsync("test-track"));
+            Assert.Null(await spotify.IsTrackSavedAsync("test-track"));
+            Assert.False(await spotify.IsTrackSavedAsync("test-track"));
+            Assert.Null(await spotify.IsTrackSavedAsync("test-track"));
+
+            string text = capture.Read();
+            Assert.Contains("[WRN]  Spotify returned HTTP 401 while reading the Liked Songs state retry", text);
+            Assert.Contains("[WRN]  Spotify returned HTTP 403 while reading the Liked Songs state", text);
+            Assert.Equal(2, text.Split("Invalid Spotify response while reading the Liked Songs state").Length - 1);
+            Assert.DoesNotContain("synthetic-", text);
+        }
+
+        [Fact]
+        public async Task SpotifyPlayback_LogsMalformedResponseButNotNoActivePlayback()
+        {
+            using var capture = new ProcessLogCapture();
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson("{\"access_token\":\"synthetic-bearer-secret\"}")
+                .Enqueue(HttpStatusCode.NoContent)
+                .EnqueueJson("{\"item\":17}");
+            var config = new AppConfig { SpotifyClientId = "test-client" };
+            config.SetRefreshToken("synthetic-refresh-secret");
+            using var spotify = new SpotifyClient(config, null, handler, new StubTimeProvider(Start));
+
+            TrackInfo noPlayback = await spotify.GetNowPlayingAsync();
+            Assert.False(noPlayback.HasSession);
+            Assert.Empty(capture.Read());
+
+            Assert.Null(await spotify.GetNowPlayingAsync());
+            Assert.Contains("[WRN]  Invalid Spotify response while playback state", capture.Read());
+        }
+
+        [Fact]
+        public void PlaylistCache_LogsAnUnreadablePathButNotAnAbsentFile()
+        {
+            using var capture = new ProcessLogCapture();
+            using var storage = new TempDirectory();
+            var missing = new PlaylistCache(Path.Combine(storage.Path, "missing.json"));
+            Assert.False(missing.LoadFailed);
+            Assert.Empty(capture.Read());
+
+            var inaccessible = new PlaylistCache(storage.Path);
+            Assert.True(inaccessible.LoadFailed);
+            string text = capture.Read();
+            Assert.Contains("[WRN]", text);
+            Assert.Contains("Reading the cached playlist list at", text);
+        }
+
+        [Fact]
+        public async Task BackgroundFault_LogsDistinctFailuresAndLogsAgainAfterRecovery()
+        {
+            using var capture = new ProcessLogCapture();
+            var throttle = new LogThrottle(TimeSpan.FromMinutes(1), () => Start);
+            const string operation = "saving playlist membership";
+            Task Fail(string reason) => TrayAppContext.ObserveBackgroundAsync(
+                Task.FromException(new IOException(reason)), operation, throttle);
+
+            await Fail("first failure");
+            await Fail("first failure");
+            await Fail("different failure");
+            await TrayAppContext.ObserveBackgroundAsync(Task.CompletedTask, operation, throttle);
+            await Fail("first failure");
+
+            string text = capture.Read();
+            Assert.Equal(3, text.Split("[ERR]  Background operation failed while saving playlist membership").Length - 1);
+            Assert.Contains("different failure", text);
+        }
+
+        [Fact]
+        public async Task ReleaseYearLookup_LogsUnexpectedFailureButNotSupersededWork()
+        {
+            using var capture = new ProcessLogCapture();
+            using var canceled = new CancellationTokenSource();
+            var track = new TrackInfo { Title = "Test track", HasSession = true };
+            using (var lookup = new ReleaseYearLookup(new StubHttpMessageHandler()
+                .Enqueue(_ =>
+                {
+                    canceled.Cancel();
+                    throw new OperationCanceledException(canceled.Token);
+                }), new MonotonicStubTimeProvider(Start)) { Enabled = true })
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lookup.LookupAsync(track, canceled.Token));
+                Assert.Empty(capture.Read());
+            }
+
+            using var unexpected = new ReleaseYearLookup(new StubHttpMessageHandler()
+                .Enqueue(_ => throw new HttpRequestException("https://example.test/?q=synthetic-secret")),
+                new MonotonicStubTimeProvider(Start)) { Enabled = true };
+            Assert.Null(await unexpected.LookupAsync(track, TestContext.Current.CancellationToken));
+
+            string text = capture.Read();
+            Assert.Contains("[WRN]  Searching Deezer for a release", text);
+            Assert.Contains("HttpRequestException", text);
+            Assert.DoesNotContain("synthetic-secret", text);
+        }
+
+        /// <summary>Routes application log events to a temporary file for one test.</summary>
+        private sealed class ProcessLogCapture : IDisposable
+        {
+            private readonly TempDirectory _directory = new TempDirectory();
+            private readonly ILogger _previous = Log.Logger;
+            private readonly Logger _logger;
+
+            public ProcessLogCapture()
+            {
+                _logger = Logging.Create(_directory.Path);
+                Log.Logger = _logger;
+            }
+
+            public string Read()
+            {
+                return string.Concat(Directory.GetFiles(_directory.Path, "nowplaying-*.log")
+                    .Select(path =>
+                    {
+                        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        using var reader = new StreamReader(stream);
+                        return reader.ReadToEnd();
+                    }));
+            }
+
+            public void Dispose()
+            {
+                Log.Logger = _previous;
+                _logger.Dispose();
+                _directory.Dispose();
+            }
+        }
+
+        /// <summary>Isolates tests that exercise the application's process-global Serilog logger.</summary>
+        [CollectionDefinition("Process logger", DisableParallelization = true)]
+        public sealed class ProcessLoggerCollection;
+
+        [Fact]
+        public void Create_WritesTimestampedDailyLogLineInANewDirectory()
         {
             using (var temp = new TempDirectory())
             {
-                using (Logger logger = Logging.Create(temp.Path))
+                string directory = Path.Combine(temp.Path, "NowPlaying");
+                using (Logger logger = Logging.Create(directory))
                 {
                     logger.Information("Starting tray app (show={ShowOnStart}, settings={OpenSettings})", false, true);
                 }
 
-                string file = SingleLogFile(temp);
+                string file = Assert.Single(Directory.GetFiles(directory, "nowplaying-*.log"));
                 Assert.Matches(@"nowplaying-\d{8}\.log$", file);
                 string text = File.ReadAllText(file);
                 Assert.Matches(

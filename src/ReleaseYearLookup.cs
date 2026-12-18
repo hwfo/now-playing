@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -33,6 +34,7 @@ namespace NowPlaying
         private static readonly TimeSpan ErrorCacheLifetime = TimeSpan.FromMinutes(5);
 
         private readonly HttpClient _http;
+        private readonly LogThrottle _warnings = new LogThrottle();
         private readonly TimeProvider _timeProvider;
         private readonly object _sync = new object();
         private readonly Dictionary<string, CacheEntry> _cache = new Dictionary<string, CacheEntry>(StringComparer.Ordinal);
@@ -155,6 +157,7 @@ namespace NowPlaying
                 }
             }
 
+            string operation = "Searching Deezer for a release";
             try
             {
                 await _rateGate.WaitAsync(cancellationToken);
@@ -163,9 +166,10 @@ namespace NowPlaying
                     cancellationToken.ThrowIfCancellationRequested();
                     string searchUrl = SearchEndpoint + "?q=" +
                                        Uri.EscapeDataString(BuildSearchQuery(info)) + "&limit=10";
-                    string searchJson = await GetJsonAsync(searchUrl, cancellationToken);
-                    string albumId = FindAlbumId(searchJson, info);
-                    if (string.IsNullOrEmpty(albumId) && HasSearchResults(searchJson))
+                    using JsonDocument search = await GetJsonAsync(searchUrl, cancellationToken);
+                    JsonElement rows = SearchRows(search.RootElement);
+                    string albumId = FindAlbumId(rows, info);
+                    if (string.IsNullOrEmpty(albumId) && HasSearchResults(rows))
                     {
                         // Deezer's relevance ranking can push the matching track out of the top
                         // results when the title is combined with a popular artist name (for
@@ -179,10 +183,11 @@ namespace NowPlaying
                             cancellationToken.ThrowIfCancellationRequested();
                             string titleUrl = SearchEndpoint + "?q=" +
                                               Uri.EscapeDataString(titleQuery) + "&limit=10";
-                            string titleJson = await GetJsonAsync(titleUrl, cancellationToken);
-                            albumId = FindAlbumId(titleJson, info);
+                            using JsonDocument titleSearch = await GetJsonAsync(titleUrl, cancellationToken);
+                            albumId = FindAlbumId(SearchRows(titleSearch.RootElement), info);
                         }
                     }
+                    _warnings.ResetCategory(operation);
                     if (string.IsNullOrEmpty(albumId))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -193,10 +198,19 @@ namespace NowPlaying
                     // A new track may have started while the search was in flight. Do not spend
                     // another rate-limited request on a track that is no longer current.
                     cancellationToken.ThrowIfCancellationRequested();
-                    string albumJson = await GetJsonAsync(
+                    operation = "Reading Deezer album details";
+                    using JsonDocument album = await GetJsonAsync(
                         AlbumEndpoint + Uri.EscapeDataString(albumId), cancellationToken);
-                    int? year = ParseAlbumYear(albumJson, UtcNow);
+                    JsonElement root = album.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _))
+                        throw new InvalidDataException("Invalid Deezer album response");
+                    int? year = ParseDateYear(ReadString(root, "release_date"), UtcNow);
+                    if (!year.HasValue && root.TryGetProperty("release_date", out JsonElement date) &&
+                        date.ValueKind != JsonValueKind.Null &&
+                        (date.ValueKind != JsonValueKind.String || !string.IsNullOrEmpty(date.GetString())))
+                        throw new InvalidDataException("Invalid Deezer release date");
                     Cache(key, year, year.HasValue ? SuccessCacheLifetime : MissCacheLifetime);
+                    _warnings.ResetCategory(operation);
                     return year;
                 }
                 finally
@@ -211,7 +225,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Release-year lookup failed");
+                _warnings.WarnSafe(operation, operation, ex);
                 Cache(key, null, ErrorCacheLifetime);
                 return null;
             }
@@ -257,7 +271,7 @@ namespace NowPlaying
             foreach (string key in expired) _cache.Remove(key);
         }
 
-        private async Task<string> GetJsonAsync(string url, CancellationToken cancellationToken)
+        private async Task<JsonDocument> GetJsonAsync(string url, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             TimeSpan wait = NextRequestDelay();
@@ -270,7 +284,7 @@ namespace NowPlaying
             _hasRequested = true;
             string json = await _http.GetStringAsync(url, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            return json;
+            return JsonDocument.Parse(json);
         }
 
         // The spacing is measured with the provider's monotonic timestamp: changing the wall
@@ -301,24 +315,19 @@ namespace NowPlaying
             return Theme.Normalize(title).Length == 0 ? string.Empty : title;
         }
 
-        private static bool HasSearchResults(string json)
+        private static JsonElement SearchRows(JsonElement root)
         {
-            if (string.IsNullOrEmpty(json)) return false;
-            using (JsonDocument document = JsonDocument.Parse(json))
-            {
-                JsonElement root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object ||
-                    !root.TryGetProperty("data", out JsonElement rows) ||
-                    rows.ValueKind != JsonValueKind.Array)
-                {
-                    return false;
-                }
-                foreach (JsonElement row in rows.EnumerateArray())
-                {
-                    if (row.ValueKind == JsonValueKind.Object) return true;
-                }
-                return false;
-            }
+            if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("error", out _) ||
+                !root.TryGetProperty("data", out JsonElement rows) || rows.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("Invalid Deezer search response");
+            return rows;
+        }
+
+        private static bool HasSearchResults(JsonElement rows)
+        {
+            foreach (JsonElement row in rows.EnumerateArray())
+                if (row.ValueKind == JsonValueKind.Object) return true;
+            return false;
         }
 
         internal static string FindAlbumId(string json, TrackInfo info)
@@ -333,67 +342,71 @@ namespace NowPlaying
                 {
                     return null;
                 }
-
-                string wantedTitle = Theme.Normalize(info.Title);
-                string wantedArtist = Theme.Normalize(info.Artist);
-                string wantedAlbum = Theme.Normalize(info.Album);
-
-                string bestId = null;
-                int bestScore = -1;
-                foreach (JsonElement row in rows.EnumerateArray())
-                {
-                    if (row.ValueKind != JsonValueKind.Object) continue;
-
-                    string candidateTitle = Theme.Normalize(ReadString(row, "title"));
-                    if (!TitleMatches(wantedTitle, candidateTitle)) continue;
-
-                    string candidateArtist = string.Empty;
-                    if (row.TryGetProperty("artist", out JsonElement artist) &&
-                        artist.ValueKind == JsonValueKind.Object)
-                    {
-                        candidateArtist = Theme.Normalize(ReadString(artist, "name"));
-                    }
-
-                    // An artistless local track is a wildcard: skip the artist filter, but do not
-                    // award artist points for the missing field.
-                    bool artistExact = false;
-                    if (wantedArtist.Length > 0)
-                    {
-                        if (!ArtistMatches(wantedArtist, candidateArtist)) continue;
-                        artistExact = candidateArtist == wantedArtist;
-                    }
-
-                    if (!row.TryGetProperty("album", out JsonElement album) ||
-                        album.ValueKind != JsonValueKind.Object)
-                    {
-                        continue;
-                    }
-
-                    // The album is optional. A missing album on either side is not a mismatch and
-                    // is not worth points; two present albums still have to match.
-                    bool albumExact = false;
-                    string candidateAlbum = Theme.Normalize(ReadString(album, "title"));
-                    if (wantedAlbum.Length > 0 && candidateAlbum.Length > 0)
-                    {
-                        if (!TitleMatches(wantedAlbum, candidateAlbum)) continue;
-                        albumExact = candidateAlbum == wantedAlbum;
-                    }
-
-                    string id = ReadString(album, "id");
-                    if (string.IsNullOrEmpty(id)) continue;
-
-                    int score = 0;
-                    if (candidateTitle == wantedTitle) score += ScoreTitleExact;
-                    if (artistExact) score += ScoreArtistExact;
-                    if (albumExact) score += ScoreAlbumExact;
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        bestId = id;
-                    }
-                }
-                return bestId;
+                return FindAlbumId(rows, info);
             }
+        }
+
+        private static string FindAlbumId(JsonElement rows, TrackInfo info)
+        {
+            string wantedTitle = Theme.Normalize(info.Title);
+            string wantedArtist = Theme.Normalize(info.Artist);
+            string wantedAlbum = Theme.Normalize(info.Album);
+
+            string bestId = null;
+            int bestScore = -1;
+            foreach (JsonElement row in rows.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object) continue;
+
+                string candidateTitle = Theme.Normalize(ReadString(row, "title"));
+                if (!TitleMatches(wantedTitle, candidateTitle)) continue;
+
+                string candidateArtist = string.Empty;
+                if (row.TryGetProperty("artist", out JsonElement artist) &&
+                    artist.ValueKind == JsonValueKind.Object)
+                {
+                    candidateArtist = Theme.Normalize(ReadString(artist, "name"));
+                }
+
+                // An artistless local track is a wildcard: skip the artist filter, but do not
+                // award artist points for the missing field.
+                bool artistExact = false;
+                if (wantedArtist.Length > 0)
+                {
+                    if (!ArtistMatches(wantedArtist, candidateArtist)) continue;
+                    artistExact = candidateArtist == wantedArtist;
+                }
+
+                if (!row.TryGetProperty("album", out JsonElement album) ||
+                    album.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                // The album is optional. A missing album on either side is not a mismatch and
+                // is not worth points; two present albums still have to match.
+                bool albumExact = false;
+                string candidateAlbum = Theme.Normalize(ReadString(album, "title"));
+                if (wantedAlbum.Length > 0 && candidateAlbum.Length > 0)
+                {
+                    if (!TitleMatches(wantedAlbum, candidateAlbum)) continue;
+                    albumExact = candidateAlbum == wantedAlbum;
+                }
+
+                string id = ReadString(album, "id");
+                if (string.IsNullOrEmpty(id)) continue;
+
+                int score = 0;
+                if (candidateTitle == wantedTitle) score += ScoreTitleExact;
+                if (artistExact) score += ScoreArtistExact;
+                if (albumExact) score += ScoreAlbumExact;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestId = id;
+                }
+            }
+            return bestId;
         }
 
         internal static int? ParseAlbumYear(string json, DateTime? utcNow = null)

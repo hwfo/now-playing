@@ -126,6 +126,7 @@ namespace NowPlaying
                 }
                 catch (Exception ex)
                 {
+                    Log.Error(ex, "Could not open the Spotify developer dashboard");
                     MessageBox.Show(this, "Could not open the browser.\n\n" + ex.Message,
                         "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
@@ -364,10 +365,7 @@ namespace NowPlaying
                 // disposes the card and notify icon.
                 try
                 {
-                    if (!TryPersistSettings())
-                    {
-                        Log.Warning("Could not save settings while closing the settings dialog for shutdown");
-                    }
+                    TryPersistSettings();
                 }
                 catch (Exception ex)
                 {
@@ -377,7 +375,6 @@ namespace NowPlaying
             }
             if (!TryPersistSettings())
             {
-                Log.Warning("Could not save settings while closing the settings dialog");
                 DialogResult choice = _saveFailurePrompt != null
                     ? _saveFailurePrompt()
                     : MessageBox.Show(this,
@@ -430,11 +427,19 @@ namespace NowPlaying
             try
             {
                 bool connected = await _connectAsync(_clientId.Text.Trim());
+                if (!connected) Log.Error("Spotify login did not complete");
                 if (IsDisposed || _shutdownClose) return;
                 if (connected) _clientId.Text = _config.SpotifyClientId ?? string.Empty;
             }
+            catch (OperationCanceledException) when (_shutdownClose || IsDisposed)
+            {
+            }
             catch (Exception ex)
             {
+                if (ex is TokenRequestException token)
+                    Log.Error("Spotify login failed ({Kind}, HTTP {StatusCode})", token.Kind, (int)token.StatusCode);
+                else
+                    SafeFailureLog.Write(Serilog.Events.LogEventLevel.Error, "Connecting Spotify", ex);
                 if (IsDisposed || _shutdownClose) return;
                 // Refresh before the prompt so the dialog behind it already shows the real state
                 // (old connection still active, disconnected, or reconnect/auth failure).
@@ -476,7 +481,6 @@ namespace NowPlaying
             if (_initializing || _connecting || _shutdownClose) return false;
             if (!_spotify.Disconnect())
             {
-                Log.Warning("Could not persist the disconnected Spotify state");
                 RefreshConnectionUi();
                 return false;
             }
@@ -512,7 +516,6 @@ namespace NowPlaying
             _config.PreferredSource = SourceOrder[index];
             if (!_config.TrySave())
             {
-                Log.Warning("Could not save the metadata source preference");
                 MessageBox.Show(this,
                     "Could not save settings. The selected source will apply for this session but may not persist.",
                     "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -527,13 +530,15 @@ namespace NowPlaying
         {
             if (_shutdownClose || IsDisposed) return;
             bool copied;
+            bool logged = false;
             try
             {
                 copied = _copyToClipboard(SpotifyClient.RedirectUri);
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not copy the redirect URI to the clipboard");
+                Log.Error(ex, "Could not copy the redirect URI to the clipboard");
+                logged = true;
                 copied = false;
             }
             if (copied)
@@ -543,7 +548,7 @@ namespace NowPlaying
                 _status.AccessibleDescription = string.Empty;
                 return;
             }
-            Log.Warning("Could not copy the redirect URI to the clipboard");
+            if (!logged) Log.Error("Could not copy the redirect URI to the clipboard");
             _status.Text = "Could not copy the Redirect URI.";
             _status.ForeColor = Theme.Warning;
             _status.AccessibleDescription = "Could not copy the Redirect URI to the clipboard.";
@@ -551,15 +556,8 @@ namespace NowPlaying
 
         private static bool DefaultCopyToClipboard(string text)
         {
-            try
-            {
-                Clipboard.SetText(text);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
+            Clipboard.SetText(text);
+            return true;
         }
 
         // Subscribes to the client's connection/auth-state changes so a background token failure
@@ -574,8 +572,12 @@ namespace NowPlaying
                 {
                     BeginInvoke(new Action(ApplyConnectionEvent));
                 }
-                catch
+                catch (InvalidOperationException) when (_shutdownClose || IsDisposed || Disposing)
                 {
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Could not dispatch Spotify connection state to Settings");
                 }
                 return;
             }

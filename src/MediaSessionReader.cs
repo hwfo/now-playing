@@ -111,7 +111,10 @@ namespace NowPlaying
                     {
                         byte[] bytes = await ReadThumbnailAsync(properties.Thumbnail);
                         cover = _thumbnailCache.CompleteRead(key, bytes, DateTime.UtcNow);
-                        _readWarnings.ResetCategory("cover");
+                        if (bytes == null || bytes.Length == 0)
+                            _readWarnings.LogOnce("cover|empty", () => Log.Warning("The Windows media session returned an empty thumbnail"));
+                        else
+                            _readWarnings.ResetCategory("cover");
                     }
                     catch (Exception ex)
                     {
@@ -138,11 +141,11 @@ namespace NowPlaying
             try
             {
                 var session = await GetSpotifySessionAsync();
-                return session != null && await session.TryTogglePlayPauseAsync();
+                return ReportTransportResult("toggle playback", session != null && await session.TryTogglePlayPauseAsync(), session != null);
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not toggle Spotify playback");
+                Log.Error(ex, "Could not toggle Spotify playback through the Windows media session");
                 return false;
             }
         }
@@ -152,11 +155,11 @@ namespace NowPlaying
             try
             {
                 var session = await GetSpotifySessionAsync();
-                return session != null && await session.TrySkipNextAsync();
+                return ReportTransportResult("skip next", session != null && await session.TrySkipNextAsync(), session != null);
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not skip to the next Spotify track");
+                Log.Error(ex, "Could not skip to the next Spotify track through the Windows media session");
                 return false;
             }
         }
@@ -166,13 +169,21 @@ namespace NowPlaying
             try
             {
                 var session = await GetSpotifySessionAsync();
-                return session != null && await session.TrySkipPreviousAsync();
+                return ReportTransportResult("skip previous", session != null && await session.TrySkipPreviousAsync(), session != null);
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not skip to the previous Spotify track");
+                Log.Error(ex, "Could not skip to the previous Spotify track through the Windows media session");
                 return false;
             }
+        }
+
+        private static bool ReportTransportResult(string operation, bool accepted, bool hasSession)
+        {
+            if (!accepted)
+                Log.Error("The Windows media session could not {Operation} ({Reason})",
+                    operation, hasSession ? "command rejected" : "session unavailable");
+            return accepted;
         }
 
         private async Task<GlobalSystemMediaTransportControlsSession> GetSpotifySessionAsync()
@@ -194,9 +205,11 @@ namespace NowPlaying
                 {
                     _subscribedSession.MediaPropertiesChanged -= OnMediaPropertiesChanged;
                     _subscribedSession.PlaybackInfoChanged -= OnPlaybackInfoChanged;
+                    _readWarnings.ResetCategory("unsubscribe");
                 }
-                catch
+                catch (Exception ex)
                 {
+                    _readWarnings.Warn("unsubscribe", "Could not unsubscribe from Windows media session changes", ex);
                 }
             }
 
@@ -207,9 +220,11 @@ namespace NowPlaying
                 {
                     _subscribedSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
                     _subscribedSession.PlaybackInfoChanged += OnPlaybackInfoChanged;
+                    _readWarnings.ResetCategory("subscribe");
                 }
-                catch
+                catch (Exception ex)
                 {
+                    _readWarnings.Warn("subscribe", "Could not subscribe to Windows media session changes", ex);
                 }
             }
         }
@@ -241,7 +256,7 @@ namespace NowPlaying
             if (handler != null) handler(this, EventArgs.Empty);
         }
 
-        private static GlobalSystemMediaTransportControlsSession FindSpotifySession(
+        private GlobalSystemMediaTransportControlsSession FindSpotifySession(
             GlobalSystemMediaTransportControlsSessionManager manager)
         {
             if (manager == null) return null;
@@ -250,9 +265,11 @@ namespace NowPlaying
             try
             {
                 sessions = manager.GetSessions();
+                _readWarnings.ResetCategory("enumerate");
             }
-            catch
+            catch (Exception ex)
             {
+                _readWarnings.Warn("enumerate", "Could not enumerate Windows media sessions", ex);
                 return null;
             }
 
@@ -263,9 +280,11 @@ namespace NowPlaying
             try
             {
                 current = manager.GetCurrentSession();
+                _readWarnings.ResetCategory("current");
             }
-            catch
+            catch (Exception ex)
             {
+                _readWarnings.Warn("current", "Could not read the current Windows media session", ex);
             }
 
             for (int i = 0; i < sessions.Count; i++)
@@ -283,14 +302,16 @@ namespace NowPlaying
                 try
                 {
                     var playback = session.GetPlaybackInfo();
+                    _readWarnings.ResetCategory("selection|" + appId);
                     if (playback != null &&
                         playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
                     {
                         return session;
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    _readWarnings.Warn("selection|" + appId, "Could not read playback status while selecting a Spotify session", ex);
                 }
             }
 

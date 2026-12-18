@@ -57,8 +57,9 @@ namespace NowPlaying
             {
                 return new Font(family, size, style, GraphicsUnit.Point);
             }
-            catch
+            catch (Exception ex)
             {
+                Serilog.Log.Warning(ex, "Could not create the {Family} font; using the fallback font", family);
                 return new Font("Segoe UI", size, style, GraphicsUnit.Point);
             }
         }

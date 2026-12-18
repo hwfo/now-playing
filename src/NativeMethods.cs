@@ -1,11 +1,13 @@
 using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using Serilog;
 
 namespace NowPlaying
 {
     internal static class NativeMethods
     {
+        private static readonly LogThrottle Warnings = new LogThrottle();
         public const int WmNcLButtonDown = 0xA1;
         public const int HtCaption = 0x2;
         public const int WmSysCommand = 0x0112;
@@ -26,9 +28,12 @@ namespace NowPlaying
         public const int DwmwcpDoNotRound = 1;
         public const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool ReleaseCapture();
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetCapture();
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -66,17 +71,28 @@ namespace NowPlaying
         [DllImport("kernel32.dll")]
         public static extern uint GetCurrentThreadId();
 
-        public static bool HasTopMostStyle(IntPtr handle)
+        public static bool? HasTopMostStyle(IntPtr handle)
         {
-            return (GetWindowLong(handle, GwlExStyle) & WsExTopmost) != 0;
+            int style = GetWindowLong(handle, GwlExStyle);
+            int error = Marshal.GetLastPInvokeError();
+            if (style == 0 && error != 0)
+            {
+                WarnWin32("reading the card window style", error);
+                return null;
+            }
+            Warnings.ResetCategory("reading the card window style");
+            return (style & WsExTopmost) != 0;
         }
 
         // Sets the topmost band directly. Setting Form.TopMost again is a no-op while the
         // property still reads true, so this is what actually restores a dropped style.
         public static void ApplyTopMost(IntPtr handle)
         {
-            SetWindowPos(handle, (IntPtr)HwndTopMost, 0, 0, 0, 0,
-                SwpNoMove | SwpNoSize | SwpNoActivate);
+            if (SetWindowPos(handle, (IntPtr)HwndTopMost, 0, 0, 0, 0,
+                    SwpNoMove | SwpNoSize | SwpNoActivate))
+                Warnings.ResetCategory("restoring always-on-top");
+            else
+                WarnWin32("restoring always-on-top", Marshal.GetLastPInvokeError());
         }
 
         // Windows only lets the foreground process raise another window. The card is shown from
@@ -101,13 +117,34 @@ namespace NowPlaying
                 if (foregroundThread != 0 && foregroundThread != currentThread)
                 {
                     attached = AttachThreadInput(foregroundThread, currentThread, true);
+                    if (attached) Warnings.ResetCategory("attaching to the foreground thread");
+                    else WarnWin32("attaching to the foreground thread", Marshal.GetLastPInvokeError());
                 }
                 return SetForegroundWindow(handle);
             }
             finally
             {
-                if (attached) AttachThreadInput(foregroundThread, currentThread, false);
+                if (attached)
+                {
+                    if (AttachThreadInput(foregroundThread, currentThread, false))
+                        Warnings.ResetCategory("detaching from the foreground thread");
+                    else
+                        WarnWin32("detaching from the foreground thread", Marshal.GetLastPInvokeError());
+                }
             }
+        }
+
+        public static void ReleaseDragCapture()
+        {
+            if (GetCapture() == IntPtr.Zero) return;
+            if (ReleaseCapture()) Warnings.ResetCategory("releasing drag capture");
+            else WarnWin32("releasing drag capture", Marshal.GetLastPInvokeError());
+        }
+
+        private static void WarnWin32(string operation, int error)
+        {
+            Warnings.LogOnce(operation + "|" + error,
+                () => Log.Warning("Windows call failed while {Operation} (Win32 error {Error})", operation, error));
         }
 
         public static void EnableDarkTitleBar(IntPtr handle)
@@ -130,11 +167,17 @@ namespace NowPlaying
         {
             try
             {
-                DwmSetWindowAttribute(handle, attribute, ref value, sizeof(int));
+                int result = DwmSetWindowAttribute(handle, attribute, ref value, sizeof(int));
+                string category = "dwm|" + attribute;
+                if (result >= 0) Warnings.ResetCategory(category);
+                else if (result != unchecked((int)0x80070057) && result != unchecked((int)0x80004001) &&
+                         result != unchecked((int)0x80263001))
+                    Warnings.LogOnce(category + "|" + result,
+                        () => Log.Warning("Could not apply DWM window attribute {Attribute} (HRESULT {HResult:X8})", attribute, result));
             }
-            catch
+            catch (Exception ex)
             {
-                // DWM attributes are cosmetic and are absent on older Windows versions.
+                Warnings.Warn("dwm|" + attribute, "Could not apply a DWM window attribute", ex);
             }
         }
     }

@@ -99,9 +99,11 @@ namespace NowPlaying
             {
                 var icon = Icon.ExtractAssociatedIcon(System.Windows.Forms.Application.ExecutablePath);
                 if (icon != null) return icon;
+                Serilog.Log.Warning("No application icon could be extracted; using the default tray icon");
             }
-            catch
+            catch (Exception ex)
             {
+                Serilog.Log.Warning(ex, "Could not extract the application icon; using the default tray icon");
             }
             return CreateDefault();
         }
@@ -124,11 +126,14 @@ namespace NowPlaying
                 using (var stream = new MemoryStream(bytes))
                 using (var image = Image.FromStream(stream))
                 {
-                    return new Bitmap(image);
+                    var result = new Bitmap(image);
+                    Warnings.ResetCategory("decode");
+                    return result;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                Warnings.Warn("decode", "Could not decode the tray album cover", ex);
                 return null;
             }
         }
@@ -145,8 +150,17 @@ namespace NowPlaying
             }
             finally
             {
-                NativeMethods.DestroyIcon(handle);
+                if (NativeMethods.DestroyIcon(handle))
+                    Warnings.ResetCategory("icon cleanup");
+                else
+                {
+                    int error = System.Runtime.InteropServices.Marshal.GetLastPInvokeError();
+                    Warnings.LogOnce("icon cleanup|" + error,
+                        () => Serilog.Log.Warning("Could not clean up a tray icon handle (Win32 error {Error})", error));
+                }
             }
         }
+
+        private static readonly LogThrottle Warnings = new LogThrottle();
     }
 }

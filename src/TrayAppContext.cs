@@ -89,6 +89,7 @@ namespace NowPlaying
         // write a log line every poll. A successful poll or icon creation resets the state so a
         // later failure is logged promptly again.
         private readonly LogThrottle _pollFailureWarnings = new LogThrottle();
+        private readonly LogThrottle _dispatchWarnings = new LogThrottle();
         private readonly LogThrottle _trayIconWarnings = new LogThrottle();
 
         private enum TransportCommand
@@ -258,7 +259,6 @@ namespace NowPlaying
                 _config.UseAlbumArtTrayIcon = _artItem.Checked;
                 if (!_config.TrySave())
                 {
-                    Log.Warning("Could not save the album-art tray icon preference");
                     ShowBalloon("Now Playing",
                         "Could not save settings. The change will apply for now but may not persist.",
                         ToolTipIcon.Warning);
@@ -359,7 +359,6 @@ namespace NowPlaying
                     {
                         // Keep FirstRunDone=true in memory so any later successful save persists it;
                         // if the app exits first, the next launch retries the first-run save.
-                        Log.Warning("Could not persist the first-run flag; keeping it in memory for the next save");
                         ShowBalloon("Now Playing",
                             "Could not save settings. Check that the settings folder is writable.",
                             ToolTipIcon.Warning);
@@ -446,13 +445,7 @@ namespace NowPlaying
             double sinceLast = (DateTime.UtcNow - _lastEventPollUtc).TotalMilliseconds;
             if (PollPolicy.SkipsEventPoll(UsingApi, sinceLast)) return;
             _lastEventPollUtc = DateTime.UtcNow;
-            try
-            {
-                _form.BeginInvoke(new Action(BeginPoll));
-            }
-            catch
-            {
-            }
+            BeginInvoke(BeginPoll, "media session poll");
         }
 
         private void OnTimerTick(object sender, EventArgs e)
@@ -485,21 +478,46 @@ namespace NowPlaying
             }
         }
 
-        private void BeginInvoke(Action action)
+        private void BeginInvoke(Action action, string operation = "startup Settings")
         {
             if (IsUiSuppressed || action == null) return;
             try
             {
                 _form.BeginInvoke(action);
+                _dispatchWarnings.ResetCategory(operation);
             }
-            catch
+            catch (InvalidOperationException) when (IsUiSuppressed)
             {
+            }
+            catch (Exception ex)
+            {
+                _dispatchWarnings.LogOnce(LogThrottle.FailureKey(operation, ex),
+                    () => Log.Warning(ex, "Could not dispatch {Operation} to the tray UI", operation));
             }
         }
 
         private void BeginPoll()
         {
-            var ignored = PollAsync();
+            ObserveBackground(PollAsync(), "polling the media session");
+        }
+
+        private void ObserveBackground(Task task, string operation)
+        {
+            _ = ObserveBackgroundAsync(task, operation, _dispatchWarnings);
+        }
+
+        internal static async Task ObserveBackgroundAsync(Task task, string operation, LogThrottle warnings)
+        {
+            try
+            {
+                await task;
+                warnings.ResetCategory(operation);
+            }
+            catch (Exception ex)
+            {
+                warnings.LogOnce(LogThrottle.FailureKey(operation, ex),
+                    () => Log.Error(ex, "Background operation failed while {Operation}", operation));
+            }
         }
 
         // The Web API is rate limited, the local media session is not: the polling cadence and
@@ -1106,7 +1124,6 @@ namespace NowPlaying
                 if (IsUiSuppressed) return;
                 if (outcome != PlayerCommandOutcome.Accepted)
                 {
-                    Log.Warning("A transport command was not accepted ({Outcome})", outcome);
                     _notifyIcon.BalloonTipTitle = "Spotify playback control";
                     _notifyIcon.BalloonTipText = DescribeTransportFailure(outcome);
                     _notifyIcon.BalloonTipIcon = ToolTipIcon.Warning;
@@ -1215,10 +1232,6 @@ namespace NowPlaying
 
                 if (IsUiSuppressed) return;
 
-                // A completed poll ended any previous poll-failure state; a later failure is a
-                // new occurrence and is logged immediately.
-                _pollFailureWarnings.Reset();
-
                 bool sameTrack = _lastInfo != null &&
                                  _lastInfo.Key == info.Key &&
                                  string.Equals(_lastInfo.Source, info.Source, StringComparison.Ordinal);
@@ -1258,6 +1271,7 @@ namespace NowPlaying
                 {
                     QueueYearLookup(info);
                 }
+                _pollFailureWarnings.Reset();
             }
             catch (Exception ex)
             {
@@ -1289,7 +1303,7 @@ namespace NowPlaying
             }
 
             _prefetchedForTrackKey = info.Key;
-            var ignored = PrefetchNextAsync();
+            ObserveBackground(PrefetchNextAsync(), "prefetching the next track");
         }
 
         private async Task PrefetchNextAsync()
@@ -1300,7 +1314,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                if (!IsUiSuppressed) Log.Warning(ex, "Could not prefetch the next track");
+                Log.Warning(ex, "Could not prefetch the next track");
             }
         }
 
@@ -1336,7 +1350,12 @@ namespace NowPlaying
             }
         }
 
-        private async void QueueYearLookup(TrackInfo info)
+        private void QueueYearLookup(TrackInfo info)
+        {
+            ObserveBackground(LookupYearAsync(info), "applying the release-year lookup");
+        }
+
+        private async Task LookupYearAsync(TrackInfo info)
         {
             if (IsUiSuppressed) return;
             string key = info.Key;
@@ -1357,18 +1376,12 @@ namespace NowPlaying
                     _form.UpdateYear(year);
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
                 // A newer track superseded this lookup; the newer lookup owns the card state.
             }
-            catch (Exception ex)
+            catch (ObjectDisposedException) when (IsUiSuppressed)
             {
-                // Disposing the lookup while a request is in flight can surface an
-                // ObjectDisposedException; never let an async-void continuation terminate shutdown.
-                if (!IsUiSuppressed)
-                {
-                    Log.Warning(ex, "Could not look up the release year");
-                }
             }
             finally
             {
@@ -1551,7 +1564,7 @@ namespace NowPlaying
             LikeCheckTicket ticket = StartLikeCheck(info, force: true);
             if (ticket != null)
             {
-                var ignored = CheckLikeStateAsync(ticket);
+                ObserveBackground(CheckLikeStateAsync(ticket), "checking Liked Songs");
             }
         }
 
@@ -1713,7 +1726,7 @@ namespace NowPlaying
 
             if (string.Equals(_resolvingTrackKey, key, StringComparison.Ordinal)) return;
             _resolvingTrackKey = key;
-            var ignored = ResolveLocalTrackStateAsync(info, scanPlaylists);
+            ObserveBackground(ResolveLocalTrackStateAsync(info, scanPlaylists), "resolving a local track");
         }
 
         private async Task ResolveLocalTrackStateAsync(TrackInfo info, bool immediate)
@@ -1837,7 +1850,7 @@ namespace NowPlaying
             LikeCheckTicket ticket = StartLikeCheck(info, force: false);
             if (ticket != null)
             {
-                var ignored = CheckLikeStateAsync(ticket);
+                ObserveBackground(CheckLikeStateAsync(ticket), "checking Liked Songs");
             }
         }
 
@@ -1865,7 +1878,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                if (!IsUiSuppressed) Log.Warning(ex, "Could not apply the Liked Songs state");
+                Log.Warning(ex, "Could not apply the Liked Songs state");
             }
         }
 
@@ -2028,7 +2041,7 @@ namespace NowPlaying
             }
             else if (hasFailure)
             {
-                ReportActionFailure(failure, "update Liked Songs");
+                ShowActionFailure(failure);
             }
             else if (accepted)
             {
@@ -2144,7 +2157,7 @@ namespace NowPlaying
 
             if (!string.IsNullOrEmpty(info.SpotifyId))
             {
-                var ignored = RefreshMembershipAsync(playlists);
+                ObserveBackground(RefreshMembershipAsync(playlists), "refreshing playlist membership");
                 return;
             }
 
@@ -2153,7 +2166,7 @@ namespace NowPlaying
             // playlists. If a resolve is already running, it will pick up the scan request.
             if (IsResolvedFor(info))
             {
-                var ignored = RefreshMembershipAsync(playlists);
+                ObserveBackground(RefreshMembershipAsync(playlists), "refreshing playlist membership");
             }
             else
             {
@@ -2284,7 +2297,7 @@ namespace NowPlaying
                     CanReadPlaylistMembership(_spotify.IsConnected, _spotify.CanManagePlaylists))
                 {
                     _membershipRefreshPending = false;
-                    var ignored = RefreshMembershipAsync(_playlists.Snapshot());
+                    ObserveBackground(RefreshMembershipAsync(_playlists.Snapshot()), "refreshing playlist membership");
                 }
             }
         }
@@ -2414,9 +2427,7 @@ namespace NowPlaying
                 }
                 else
                 {
-                    ReportActionFailure(result.Outcome, remove
-                        ? "remove the song from the playlist"
-                        : "add the song to a playlist");
+                    ShowActionFailure(result.Outcome);
                 }
             }
             catch (Exception ex)
@@ -2482,7 +2493,6 @@ namespace NowPlaying
                 {
                     // A truncated/capped read must not mark membership known-complete; leave the
                     // playlist unknown for a later full read.
-                    Log.Warning("One playlist membership read was truncated; leaving it unknown");
                     return;
                 }
                 if (_membership.Update(playlist.Id, playlist.SnapshotId, read.TrackIds, generation,
@@ -2627,7 +2637,7 @@ namespace NowPlaying
                        StringComparison.Ordinal);
         }
 
-        private void ReportActionFailure(SpotifyActionOutcome outcome, string action)
+        private void ShowActionFailure(SpotifyActionOutcome outcome)
         {
             if (IsUiSuppressed) return;
             string message;
@@ -2647,7 +2657,6 @@ namespace NowPlaying
                     break;
             }
 
-            Log.Warning("Could not {Action}: {Outcome}", action, outcome);
             ShowBalloon("Spotify", message, ToolTipIcon.Warning);
         }
 
@@ -2669,7 +2678,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not open Spotify");
+                Log.Error(ex, "Could not open Spotify");
                 MessageBox.Show("Could not open Spotify.\n\n" + ex.Message,
                     "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -2792,7 +2801,7 @@ namespace NowPlaying
             if (System.Threading.Interlocked.CompareExchange(ref _connectionSyncQueued, 1, 0) != 0) return;
             try
             {
-                if (IsUiSuppressed || !_form.IsHandleCreated)
+                if (IsUiSuppressed)
                 {
                     System.Threading.Interlocked.Exchange(ref _connectionSyncQueued, 0);
                     return;
@@ -2803,10 +2812,16 @@ namespace NowPlaying
                     if (IsUiSuppressed) return;
                     RunConnectionSync(clearAccountCaches: true);
                 }));
+                _dispatchWarnings.ResetCategory("connection sync");
             }
-            catch
+            catch (InvalidOperationException) when (IsUiSuppressed)
             {
                 System.Threading.Interlocked.Exchange(ref _connectionSyncQueued, 0);
+            }
+            catch (Exception ex)
+            {
+                System.Threading.Interlocked.Exchange(ref _connectionSyncQueued, 0);
+                _dispatchWarnings.Warn("connection sync", "Could not dispatch Spotify connection sync", ex);
             }
         }
 

@@ -126,13 +126,34 @@ namespace NowPlaying
         private static int Main(string[] args)
         {
             Logging.Initialize();
+            UnhandledExceptionEventHandler domainHandler = (_, e) =>
+                Log.Fatal(e.ExceptionObject as Exception, "Unhandled application exception");
+            ThreadExceptionEventHandler uiHandler = (_, e) =>
+                Log.Fatal(e.Exception, "Unhandled UI exception");
             try
             {
-                return MainCore(args);
+                AppDomain.CurrentDomain.UnhandledException += domainHandler;
+                Application.ThreadException += uiHandler;
+                return RunWithFatalLogging(() => MainCore(args), Log.Logger);
             }
             finally
             {
+                Application.ThreadException -= uiHandler;
+                AppDomain.CurrentDomain.UnhandledException -= domainHandler;
                 Logging.Shutdown();
+            }
+        }
+
+        internal static int RunWithFatalLogging(Func<int> run, ILogger logger)
+        {
+            try
+            {
+                return run();
+            }
+            catch (Exception ex)
+            {
+                logger.Fatal(ex, "Now Playing startup, diagnostic or message loop terminated");
+                throw;
             }
         }
 
@@ -342,9 +363,9 @@ namespace NowPlaying
             {
                 Console.Error.WriteLine(message);
             }
-            catch
+            catch (IOException ex)
             {
-                // A WinExe usually has no console to write to.
+                Log.Warning(ex, "Could not write a diagnostic to standard error");
             }
         }
 
@@ -358,15 +379,6 @@ namespace NowPlaying
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-
-            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
-            {
-                Log.Fatal(e.Exception, "Unhandled UI exception");
-            };
-            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
-            {
-                Log.Fatal(e.ExceptionObject as Exception, "Unhandled application exception");
-            };
 
             bool showOnStart = takeover
                 ? SecondInstancePolicy.ShowOnStartAfterTakeover(options.Show, options.Settings)
@@ -388,9 +400,19 @@ namespace NowPlaying
                 }
                 finally
                 {
-                    stopEvent.Set();
-                    JoinListener(listener);
-                    Context = null;
+                    try
+                    {
+                        if (!stopEvent.Set()) Log.Warning("Could not signal the second-instance listener to stop");
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "Could not signal the second-instance listener to stop");
+                    }
+                    finally
+                    {
+                        JoinListener(listener);
+                        Context = null;
+                    }
                 }
             }
             return ExitCodeSuccess;
@@ -642,8 +664,9 @@ namespace NowPlaying
             {
                 using (var handle = EventWaitHandle.OpenExisting(name))
                 {
-                    handle.Set();
-                    return true;
+                    if (handle.Set()) return true;
+                    Log.Warning("Could not set the second-instance event for {Request}", settings ? "Settings" : "the card");
+                    return false;
                 }
             }
             catch (WaitHandleCannotBeOpenedException)
@@ -654,12 +677,14 @@ namespace NowPlaying
             {
                 return false;
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException ex)
             {
+                Log.Warning(ex, "Could not access the second-instance event");
                 return false;
             }
-            catch (IOException)
+            catch (IOException ex)
             {
+                Log.Warning(ex, "Could not signal the second-instance event");
                 return false;
             }
         }
@@ -689,10 +714,11 @@ namespace NowPlaying
                     _owned = true;
                     return true;
                 }
-                catch (AbandonedMutexException)
+                catch (AbandonedMutexException ex)
                 {
                     // The previous owner exited without releasing the mutex; ownership is now ours.
                     _owned = true;
+                    Log.Warning(ex, "Recovered the abandoned single-instance lock");
                     return true;
                 }
             }
@@ -705,9 +731,9 @@ namespace NowPlaying
                     {
                         _mutex.ReleaseMutex();
                     }
-                    catch (ApplicationException)
+                    catch (ApplicationException ex)
                     {
-                        // Already released or not owned by this thread; closing the handle is enough.
+                        Log.Warning(ex, "Could not release the single-instance lock");
                     }
                 }
                 _mutex.Dispose();
