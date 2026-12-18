@@ -2,13 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
-using System.Threading.Tasks;
 using Xunit;
 using NowPlaying.Infrastructure.Spotify;
 using NowPlaying.Properties;
 
 namespace NowPlaying.Tests
 {
+    /// <summary>
+    /// Covers PKCE and authorization URL generation without opening a browser or sending requests.
+    /// Loopback callbacks and token persistence are tested separately.
+    /// </summary>
     public sealed class SpotifyOAuthTests
     {
         [Fact]
@@ -91,11 +94,11 @@ namespace NowPlaying.Tests
         [Fact]
         public void BuildAuthorizeUrl_ContainsPkceScopeAndStateParameters()
         {
-            string url = SpotifyClient.BuildAuthorizeUrl("client123", "challenge123", "state123");
+            string url = SpotifyClient.BuildAuthorizeUrl("challenge123", "state123");
 
             Dictionary<string, string> query = SpotifyClient.ParseQuery(new Uri(url).Query);
             Assert.StartsWith("https://accounts.spotify.com/authorize?", url);
-            Assert.Equal("client123", query["client_id"]);
+            Assert.Equal(SpotifyOAuthOptions.Defaults.ClientId, query["client_id"]);
             Assert.Equal("code", query["response_type"]);
             Assert.Equal(SpotifyClient.RedirectUri, query["redirect_uri"]);
             Assert.Equal("S256", query["code_challenge_method"]);
@@ -109,42 +112,17 @@ namespace NowPlaying.Tests
         [Fact]
         public void BuildAuthorizeUrl_EncodesEveryDynamicValue()
         {
-            string url = SpotifyClient.BuildAuthorizeUrl("client id", "challenge+value/with=", "state&value");
+            string url = SpotifyClient.BuildAuthorizeUrl("challenge+value/with=", "state&value");
 
-            Assert.Contains("client_id=client%20id", url);
             Assert.Contains("code_challenge=challenge%2Bvalue%2Fwith%3D", url);
             Assert.Contains("state=state%26value", url);
             Assert.Contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A8765%2Fcallback", url);
         }
 
-        [Theory]
-        [InlineData(null)]
-        [InlineData("")]
-        [InlineData("   ")]
-        [InlineData("short")]
-        [InlineData("123456789012345")]
-        public async Task ConnectAsync_RejectsMissingOrShortClientId(string clientId)
-        {
-            using (var client = new SpotifyClient(new UserSettings()))
-            {
-                await Assert.ThrowsAsync<InvalidOperationException>(() => client.ConnectAsync(clientId));
-            }
-        }
-
-        [Fact]
-        public async Task ConnectAsync_RejectsOverlongClientId()
-        {
-            using (var client = new SpotifyClient(new UserSettings()))
-            {
-                await Assert.ThrowsAsync<InvalidOperationException>(
-                    () => client.ConnectAsync(new string('a', 129)));
-            }
-        }
-
         [Fact]
         public void ScopesIncludeLibraryAndPlaylistEditing()
         {
-            string url = SpotifyClient.BuildAuthorizeUrl("client", "challenge", "state");
+            string url = SpotifyClient.BuildAuthorizeUrl("challenge", "state");
             string scope = SpotifyClient.ParseQuery(new Uri(url).Query)["scope"];
 
             string[] scopes = scope.Split(' ').ToArray();

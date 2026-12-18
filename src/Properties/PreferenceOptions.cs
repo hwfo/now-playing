@@ -9,7 +9,7 @@ namespace NowPlaying.Properties
         internal const int MaxWindowCoordinate = 32_766;
 
         [Required(AllowEmptyStrings = true)]
-        public string SpotifyClientId { get; init; }
+        public string SpotifyClientId { get; init; } = string.Empty;
 
         [Required(AllowEmptyStrings = true)]
         public string RefreshTokenProtected { get; init; }

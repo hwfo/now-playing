@@ -12,6 +12,13 @@ This file describes how coding agents should work in this repository.
 - CI: `.github/workflows/ci.yml` (pushes to `master`, pull requests targeting `master`, and manual dispatches)
 - Release: `.github/workflows/release.yml` (manual patch/minor/major tagging, plus tags matching `v*.*.*`)
 
+## Source layout and configuration
+
+- Keep one WinForms project. Organize production code by responsibility under `src`, with each class in its own file. Keep settings types in `Properties`, standalone data-only tray models in `Models`, and tray behavior in `Presentation\Tray`.
+- Keep `Hosting\Program.cs` to `Main` and startup wiring. Register dependencies in `Hosting\ServiceCollectionExtensions.cs`; keep diagnostics and single-instance behavior in their dedicated classes.
+- Put runtime tuning and theme defaults in the embedded `appsettings.json`. Per-user `%APPDATA%\NowPlaying\config.json` overrides only user preferences and connection settings; preserve DPAPI token protection, atomic saves, and corrupt-file recovery.
+- Use init-only options with DataAnnotations and field-specific bounds. Register each embedded options section with `ValidateDataAnnotations()` and `ValidateOnStart()` rather than using `ValidateObjectMembers`.
+
 ## Build and test
 
 There are no build scripts; use the `dotnet` CLI.
@@ -32,7 +39,7 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Unit tests only. Do not add tests that call the Spotify or Deezer APIs, write to the real registry, depend on a Windows media session, or require an interactive desktop.
 - Tests must assert real behavior; do not add placeholder, smoke, or self-test checks.
 - There is no `--selftest` mode and no self-test harness. Tests belong in the test project.
-- Tests must not touch the user's real settings or cache. Use `TempDirectory` and the internal `Load(path)`/`Save(path)` seams.
+- Tests must not touch the user's real settings or cache. Use `TempDirectory` and explicit paths; load settings with `TestSettingsFile.Load(path)` and save with `UserSettings.Save(path)`.
 - If `dotnet test` cannot run in a restricted sandbox because of named-pipe IPC, use the `dotnet run` command above; both run the same tests.
 
 ## Logging rules
@@ -40,7 +47,7 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Every error path must be logged to the current log file (`%APPDATA%\NowPlaying\nowplaying-YYYYMMDD.log`) through the existing Serilog `Log` API. Use `Log.Warning`, `Log.Error` or `Log.Fatal` as appropriate. Do not introduce a separate error log or use `Console`/`Debug`/`Trace` for application errors.
 - Treat anything that can fail as an error path: catch blocks, failed I/O, non-success HTTP responses, JSON/parse failures, background-task failures, retries, and exceptions handled at a UI or event boundary. A new `catch` must log the error or rethrow it; never swallow an unexpected exception silently.
 - Showing the error to the user (a `MessageBox`, balloon notification, status text or dialog) is not a substitute for logging. Log the error and still show the message.
-- Always pass the exception and useful context: `Log.Warning(ex, "Could not read the playlist cache")`, not just `ex.Message` or a generic message. Include relevant non-secret identifiers such as a track, playlist or file path.
+- Pass the exception and useful context: `Log.Warning(ex, "Could not read the playlist cache")`, not just `ex.Message` or a generic message. If a provider exception may contain credentials, URLs, or raw response text, use `SafeFailureLog` instead of logging the raw exception. Include relevant non-secret identifiers such as a track, playlist or file path.
 - Pick the level by impact: `Warning` for recoverable or retried failures that let the app continue, `Error` for failed user-visible operations or data-loss risks, and `Fatal` for unhandled exceptions. Do not downgrade real failures to `Information`.
 - High-frequency paths (polls, timers) use `LogThrottle`/`LogOnce` so the first occurrence and each distinct failure are written; reset the throttle or its category when the subsystem recovers. Never throttle or drop `Fatal` errors.
 - Logging must never throw into app code. If the log file itself fails, the sink reports it through `Logging.WriteSelfLog` (trace/debugger output), because the file is unavailable.
@@ -72,7 +79,8 @@ dotnet run --project tests\NowPlaying.Tests\NowPlaying.Tests.csproj -c Release
 - Spotify has no "which playlists contain this track" endpoint. Build membership from `GET /playlists/{id}/items`, one playlist per `snapshot_id`, and only when the playlist menu is opened. Never scan every playlist on each poll; development-mode apps are rate limited aggressively.
 - Liked Songs needs the `user-library-read`/`user-library-modify` scopes and playlists need the `playlist-*` scopes, so adding a scope means existing connections must reconnect. `SpotifyClient.NeedsReconnect` checks every scope the app uses.
 - Use Spotify's generic endpoints: `PUT`/`DELETE /me/library?uris=spotify:track:…`, `GET /me/library/contains?uris=…`, `POST /playlists/{id}/items` for adding, and `DELETE /playlists/{id}/items` with an `{"items":[{"uri":…}]}` body for removing. The per-type `/me/tracks` and `/playlists/{id}/tracks` endpoints answer `403` for development-mode apps since February 2026.
-- In Local session mode, `SpotifyClient.FindTrackIdAsync` uses the ID from Spotify's current playback only when it matches the Windows session. Leave library state unknown and retry rather than inferring an ID from a catalog search. Confirmed recording codes can still identify alternate releases for membership.
+- In Local session mode, `SpotifyClient.FindTrackIdAsync` uses the ID from Spotify's current playback only when it matches the Windows session. Leave library state unknown and retry rather than inferring an ID from a catalog search.
+- Match playlist membership from cached track IDs and confirmed recording codes (ISRCs) without waiting for catalog search. Add the playing release and remove the exact release saved in the destination. Check Liked Songs separately; a playlist match does not imply a like.
 - A pinned card must come back after a restart: `TrayAppContext.ShouldShowCardAtStartup` shows it at startup, and `NowPlayingForm.EnsureTopMost` re-asserts the `WS_EX_TOPMOST` window style. Do not rely on assigning `Form.TopMost` again — it is a no-op while the property already reads `true`.
 - A card shown from the tray or a second instance must take the foreground: `NowPlayingForm.ShowCard` calls `NativeMethods.ActivateForeground`, because Windows refuses `Form.Activate()` from a background process. A card that is only shown never receives `Deactivate`, so clicking elsewhere would no longer hide it.
 - A tray double-click is one `MouseClick` plus a `DoubleClick`: the click already toggles the card, so `TrayAppContext.NotifyMouseDoubleClick` only restores the foreground a second press took away. Showing the card there again makes it hide and reappear.

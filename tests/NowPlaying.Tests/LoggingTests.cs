@@ -61,7 +61,7 @@ namespace NowPlaying.Tests
                 .EnqueueJson("[\"synthetic-payload-secret\"]")
                 .EnqueueJson("[false]")
                 .EnqueueJson("[\"synthetic-payload-secret\"]");
-            var config = new UserSettings { SpotifyClientId = "test-client" };
+            var config = new UserSettings { SpotifyClientId = SpotifyClient.ClientId };
             config.SetRefreshToken("synthetic-refresh-secret");
             using var spotify = new SpotifyClient(config, null, handler, new StubTimeProvider(Start));
 
@@ -85,7 +85,7 @@ namespace NowPlaying.Tests
                 .EnqueueJson("{\"access_token\":\"synthetic-bearer-secret\"}")
                 .Enqueue(HttpStatusCode.NoContent)
                 .EnqueueJson("{\"item\":17}");
-            var config = new UserSettings { SpotifyClientId = "test-client" };
+            var config = new UserSettings { SpotifyClientId = SpotifyClient.ClientId };
             config.SetRefreshToken("synthetic-refresh-secret");
             using var spotify = new SpotifyClient(config, null, handler, new StubTimeProvider(Start));
 

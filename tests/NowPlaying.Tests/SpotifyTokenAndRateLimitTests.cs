@@ -44,7 +44,7 @@ namespace NowPlaying.Tests
         private static UserSettings ConnectedConfig(string path = null)
         {
             UserSettings config = string.IsNullOrEmpty(path) ? new UserSettings() : TestSettingsFile.Load(path);
-            config.SpotifyClientId = "client-id";
+            config.SpotifyClientId = SpotifyClient.ClientId;
             config.GrantedScopes = ConfigScope;
             config.SetRefreshToken("refresh-token");
             return config;
@@ -158,7 +158,7 @@ namespace NowPlaying.Tests
                     Assert.False(client.IsRateLimited);
                     Assert.False(config.ShouldUseSpotifyApi(client.IsConnected));
                     Assert.Null(config.GetRefreshToken());
-                    Assert.Equal("client-id", config.SpotifyClientId);
+                    Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal(ConfigScope, config.GrantedScopes);
                     Assert.Equal(1, notifications);
                     Assert.Single(handler.Requests); // token refresh only, no playback request
@@ -171,7 +171,7 @@ namespace NowPlaying.Tests
 
                 ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
-                Assert.Equal("client-id", reloaded.Config.SpotifyClientId);
+                Assert.Equal(SpotifyClient.ClientId, reloaded.Config.SpotifyClientId);
                 Assert.Null(reloaded.Config.GetRefreshToken());
                 Assert.False(reloaded.Config.HasSpotifyConnection);
             }
@@ -198,7 +198,7 @@ namespace NowPlaying.Tests
                     Assert.True(client.ReconnectRequired);
                     Assert.Equal(1, notifications);
 
-                    await client.CompleteLoginAsync("client-id", "code-123", "verifier-456");
+                    await client.CompleteLoginAsync("code-123", "verifier-456");
 
                     Assert.False(client.ReconnectRequired);
                     Assert.Null(client.ReconnectReason);

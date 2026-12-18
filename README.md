@@ -152,15 +152,9 @@ Drag the card by its cover or text to move it. Press `Esc`, or click the tray ic
 
 Connecting Spotify makes the app use the Web API by default for **all** now-playing data and controls. That is what lets it see playback in the web player or on a phone. The local Windows session is used while no Spotify account is connected, when **Local session** is selected in **Settings**, or when the API is unavailable; the connection and its encrypted token are kept in all cases.
 
-The first connection needs a one-time Client ID:
+Open **Now Playing → Settings**, click **Connect Spotify**, and sign in with your own Spotify account in the browser. Approve the requested scopes. The app stores your refresh token encrypted with Windows DPAPI for your Windows user account.
 
-1. Open <https://developer.spotify.com/dashboard> and create an app (any name; "Now Playing" is fine).
-2. Open the app's **Settings** and add this exact redirect URI:
-   `http://127.0.0.1:8765/callback`
-3. If the app is in development mode, add your Spotify account under **User Management**.
-4. Copy the app's **Client ID**.
-5. Open **Now Playing → Settings**, paste the Client ID, and click **Connect Spotify**.
-6. Approve the requested scopes in the browser. The app receives a refresh token and stores it encrypted with Windows DPAPI for your user account.
+The application Client ID and `http://127.0.0.1:8765/callback` are embedded in `appsettings.json` and displayed read-only in Settings. You do not need to create your own Spotify developer app. If the shared app is in development mode, its owner must grant your Spotify account access. If your existing login used a different Client ID, choose **Reconnect Spotify** to authorize the shared app.
 
 The **Copy** button copies the redirect URI and reports success or failure in the status line. If the login window does not complete, the app ignores idle or unrelated requests on the callback port, times out after three minutes without changing anything, and shows a clear message.
 
@@ -179,9 +173,9 @@ The app uses Spotify's generic library endpoint (`/me/library`) and the playlist
 
 If you connected Spotify with an older build, reconnect once so Spotify grants every scope this version uses. `NeedsReconnect` checks all of them, not only playback. While a reconnect is needed, the tray menu shows **Reconnect Spotify…** instead of **Connect Spotify…**, the Settings status line says **Reconnect to grant the new permissions**, and the card tooltips ask you to reconnect.
 
-An unrecoverable sign-in failure (`invalid_grant`, `invalid_client` or `unauthorized_client` from the token endpoint — for example a revoked login or a Client ID that no longer matches) stops automatic refresh instead of retrying in a loop. The app clears the unusable refresh token, keeps the Client ID and scopes, falls back to the local Windows media session, and marks the connection as needing a reconnect; the tray menu offers **Reconnect Spotify…**, and Settings reports **Reconnect required · login expired** or **Reconnect required · check Client ID**. Reconnect once to restore API mode. Temporary token-endpoint failures (429, 5xx, network errors and malformed responses) back off separately (honouring `Retry-After` when present and backing off exponentially otherwise) and fall back to the local session until another attempt is allowed. While a rate-limit backoff is active, Settings shows a rate-limited status.
+An unrecoverable sign-in failure (`invalid_grant`, `invalid_client` or `unauthorized_client` from the token endpoint) stops automatic refresh instead of retrying in a loop. The app clears the unusable refresh token, falls back to the local Windows media session, and offers **Reconnect Spotify…**. Settings reports **Reconnect required · login expired** or **Reconnect required · app rejected**. If Spotify rejects the app registration, its owner may need to update it before you can reconnect. Temporary token-endpoint failures (429, 5xx, network errors and malformed responses) back off separately (honouring `Retry-After` when present and backing off exponentially otherwise) and fall back to the local session until another attempt is allowed. While a rate-limit backoff is active, Settings shows a rate-limited status.
 
-**Disconnect** in Settings removes the stored refresh token, Client ID and scopes and clears the account-scoped playlist caches; closing Settings afterwards cannot write the old Client ID back. The media cache, covers and logs are not cleared.
+**Disconnect** in Settings removes the stored login and clears the account-scoped playlist caches. The application Client ID stays the same. The media cache, covers and logs are not cleared.
 
 ## Release year and album cover
 
@@ -231,7 +225,7 @@ See [PRIVACY.md](PRIVACY.md) for the full policy and the complete list of local 
 - Setting up Spotify talks to `accounts.spotify.com`; while connected, the Web API source sends playback, library and playlist requests to `api.spotify.com` using your access token. Covers are fetched from public HTTPS image URLs without the token (HTTPS only, redirects re-validated, 8 MiB cap).
 - In **Local session** mode now-playing metadata comes from the Windows media session and the app does not poll Spotify for playback. While an account is connected it still uses Spotify on demand to resolve local tracks from Spotify's current playback, read or change Liked Songs, and load or change playlists. With no connection the app makes no Spotify requests.
 - In local mode, if **Look up release year online (Deezer)** is enabled, the song title and artist are sent to `deezer.com`; the album is matched locally. Lookup outcomes are cached in memory only; a resolved year is stored per track in the media cache.
-- The Spotify Client ID and settings are stored in `%APPDATA%\NowPlaying\config.json`; the refresh token is encrypted with Windows DPAPI for your user account. **Disconnect** clears the token, Client ID and scopes; an auth failure clears the unusable refresh token but keeps the Client ID.
+- Your Spotify login and preferences are stored in `%APPDATA%\NowPlaying\config.json`; the refresh token is encrypted with Windows DPAPI for your user account. The file records which app issued the login, but cannot override the embedded Client ID or callback.
 - `%APPDATA%\NowPlaying` also holds `playlists.json`, `playlist-membership.json` and plain-text logs that include listening history (track titles/artists, resolved track IDs, like and playlist actions) and diagnostics. The playlist caches are cleared when the connection changes; logs are local and not uploaded.
 - `%LOCALAPPDATA%\NowPlaying\cache` (or `%APPDATA%\NowPlaying` as a fallback) holds the media cache: covers, metadata and release years. It is not account-scoped and is kept across Disconnect.
 - **Start with Windows** is an app-owned per-user `HKCU` Run entry (with the quoted current executable) plus Task Manager's `StartupApproved` bookkeeping.
@@ -291,7 +285,7 @@ Start playback on any Spotify device (desktop app, web player, or phone). With S
 Playback control requires Spotify Premium and an active device. If you connected before playback-control support was added, or the connection needs a fresh login, open **Settings** and click **Reconnect Spotify** to grant the scope again.
 
 **The library button is greyed out**
-The button works only for tracks and needs a Spotify connection with permission for Liked Songs or playlists. If Settings says **Reconnect to grant the new permissions**, click **Reconnect Spotify** once — no changes to the Spotify dashboard app are needed. If Spotify revoked the login or the Client ID no longer matches, Settings reports **Reconnect required · login expired** or **Reconnect required · check Client ID** instead; reconnect with the same Client ID. The Spotify API identifies podcast episodes, ads and API local files as non-tracks. In **Local session** mode Windows does not report the item kind, so the app verifies the current item with Spotify before making changes.
+The button works only for tracks and needs a Spotify connection with permission for Liked Songs or playlists. If Settings says **Reconnect to grant the new permissions**, click **Reconnect Spotify**. A revoked login or one issued to a different app also needs a reconnect. The Spotify API identifies podcast episodes, ads and API local files as non-tracks. In **Local session** mode Windows does not report the item kind, so the app verifies the current item with Spotify before making changes.
 
 **“Couldn't find this song on Spotify”**
 In **Local session** mode, Windows controls what the card shows and supplies playback progress. After a local track change, the app asks the Spotify Web API for the current item and uses its ID only when the metadata matches. If Spotify reports no match yet, the app backs off and retries, leaving library membership unknown instead of guessing from a catalog search. The ID is not reused from the metadata cache or from a previous playback of the same song. Episodes, ads and API local files are not actionable.
@@ -314,7 +308,7 @@ Some ads, podcasts, or local files have no cover. With Spotify connected, the ap
 In Spotify-connected mode the year comes directly from the album's release date. In local mode, Deezer may not find a match; only the song title and artist are sent and the album is matched locally.
 
 **Spotify login window does not complete**
-Port `8765` must be free and the redirect URI in the Spotify app must exactly match `http://127.0.0.1:8765/callback`. Close anything else using that port and try again. The login times out after three minutes without changing anything.
+Port `8765` must be free. Close anything else using that port and try again. The login times out after three minutes without changing anything. The Spotify app owner must register the exact redirect URI `http://127.0.0.1:8765/callback`.
 
 **The app does not start with Windows**
 Turn on **Start with Windows** in **Settings** or the tray menu. The app writes the quoted path of the current executable to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\NowPlaying` and clears Task Manager's disabled flag. If Windows Task Manager → Startup Apps shows Now Playing disabled, the app also shows it off; enabling it in the app repairs a stale, unquoted or disabled entry. Turning it off removes both the Run value and the `StartupApproved` state. The installer does not write a startup entry; an entry created by an older installer appears as the app's enabled setting and is removed when you turn it off or uninstall.

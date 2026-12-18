@@ -7,7 +7,7 @@ namespace NowPlaying.Tests
 {
     /// <summary>
     /// Pure connection-display decisions for task 012: the Settings status line, connect button
-    /// label, Disconnect availability and client-ID synchronization rules. No form, network or
+    /// label and Disconnect availability. No form, network or
     /// settings file is involved; the strings for ReconnectReason match the task-010 messages.
     /// </summary>
     public sealed class ConnectionUiPolicyTests
@@ -16,7 +16,7 @@ namespace NowPlaying.Tests
             "Spotify login has expired or was revoked. Reconnect Spotify in Settings.";
 
         private const string ClientIdReason =
-            "Spotify rejected this app's client ID. Check the Client ID in Settings and reconnect.";
+            "Spotify rejected this app's client ID. The app registration may need to be updated.";
 
         [Fact]
         public void Disconnected_ShowsNotConnectedAndOffersConnectOnly()
@@ -70,7 +70,7 @@ namespace NowPlaying.Tests
 
         [Theory]
         [InlineData(ExpiredReason, "Reconnect required \u00B7 login expired")]
-        [InlineData(ClientIdReason, "Reconnect required \u00B7 check Client ID")]
+        [InlineData(ClientIdReason, "Reconnect required \u00B7 app rejected")]
         [InlineData("Spotify login was revoked.", "Reconnect required \u00B7 login expired")]
         [InlineData("Some future reason.", "Reconnect required.")]
         [InlineData(null, "Reconnect required.")]
@@ -137,33 +137,6 @@ namespace NowPlaying.Tests
             Assert.Equal("Reconnect to grant the new permissions", state.StatusText);
             Assert.Equal("Reconnect Spotify", state.ConnectButtonText);
             Assert.True(state.DisconnectEnabled);
-        }
-
-        [Theory]
-        [InlineData(false, false, true)]
-        [InlineData(true, false, false)]
-        [InlineData(false, true, false)]
-        [InlineData(true, true, false)]
-        public void ShouldClearClientId_OnlyWhenDisconnectedWithoutReconnectRequired(bool connected,
-            bool reconnectRequired, bool expected)
-        {
-            Assert.Equal(expected, SettingsForm.ShouldClearClientId(connected, reconnectRequired));
-        }
-
-        [Theory]
-        // No stored refresh token: a typed client ID is a safe convenience for the next login.
-        [InlineData(null, "typed-client", "old-client", true)]
-        [InlineData("", "typed-client", "old-client", true)]
-        [InlineData("", "  typed-client  ", "old-client", true)]
-        // A stored refresh token belongs to the stored client ID: only an unchanged edit persists.
-        [InlineData("refresh-token", "client-id", "client-id", true)]
-        [InlineData("refresh-token", "different-client", "client-id", false)]
-        [InlineData("refresh-token", "", "client-id", false)]
-        public void ShouldPersistTypedClientId_RejectsAnUnlinkedEditWhileConnected(string token,
-            string typedClientId, string storedClientId, bool expected)
-        {
-            Assert.Equal(expected, SettingsForm.ShouldPersistTypedClientId(token, typedClientId,
-                storedClientId));
         }
 
     }

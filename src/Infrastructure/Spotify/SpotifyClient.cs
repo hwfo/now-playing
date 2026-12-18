@@ -25,7 +25,9 @@ namespace NowPlaying.Infrastructure.Spotify
 {
     internal sealed partial class SpotifyClient : IDisposable
     {
-        internal const string RedirectUri = "http://127.0.0.1:8765/callback";
+        internal static string ClientId => SpotifyOAuthOptions.Defaults.ClientId;
+        internal static string RedirectUri => SpotifyOAuthOptions.Defaults.RedirectUri;
+        private static Uri CallbackUri { get; } = new Uri(RedirectUri);
         // Runaway guard for a broken or looping playlist "next" link (50 per page). Normal
         // listings follow every page; exceeding this fails the listing rather than truncating it.
         internal static int MaxPlaylistPages => RuntimeOptions.Defaults.Spotify.MaxPlaylistPages;
@@ -204,8 +206,11 @@ namespace NowPlaying.Infrastructure.Spotify
 
         public bool IsConnected
         {
-            get { return _config.HasSpotifyConnection; }
+            get { return _config.HasSpotifyConnection && !HasIncompatibleConnection; }
         }
+
+        internal bool HasIncompatibleConnection =>
+            _config.HasSpotifyConnection && !string.Equals(_config.SpotifyClientId, ClientId, StringComparison.Ordinal);
 
         // True while either a Web API 429 backoff or a token-endpoint 429/5xx backoff is active.
         // API and token backoffs are tracked separately, so a success in one scope never clears
@@ -240,14 +245,19 @@ namespace NowPlaying.Infrastructure.Spotify
         // local media session. Cleared by a successful login (CompleteLoginAsync) or Disconnect().
         public bool ReconnectRequired
         {
-            get { return _reconnectRequired; }
+            get { return _reconnectRequired || HasIncompatibleConnection; }
         }
 
         // Non-secret explanation for ReconnectRequired, suitable for a status line; null when
         // reconnect is not required. It never contains a token, code, state or verifier.
         public string ReconnectReason
         {
-            get { return _reconnectReason; }
+            get
+            {
+                return HasIncompatibleConnection
+                    ? "Your saved Spotify login belongs to a different app. Reconnect Spotify in Settings."
+                    : _reconnectReason;
+            }
         }
 
         // Raised after a login, Disconnect() or authentication failure changes the connection/auth
@@ -311,20 +321,14 @@ namespace NowPlaying.Infrastructure.Spotify
             return false;
         }
 
-        public async Task<bool> ConnectAsync(string clientId)
+        public async Task<bool> ConnectAsync()
         {
-            clientId = (clientId ?? string.Empty).Trim();
-            if (clientId.Length < 16 || clientId.Length > 128)
-            {
-                throw new InvalidOperationException("Paste the Client ID from your Spotify app (it is usually 32 characters).");
-            }
-
             string verifier = CreateCodeVerifier();
             string challenge = CreateCodeChallenge(verifier);
             string state = CreateCodeVerifier();
-            string authorizeUrl = BuildAuthorizeUrl(clientId, challenge, state);
+            string authorizeUrl = BuildAuthorizeUrl(challenge, state);
 
-            var listener = new TcpListener(IPAddress.Loopback, 8765);
+            var listener = new TcpListener(IPAddress.Loopback, CallbackUri.Port);
             try
             {
                 listener.Start();
@@ -332,7 +336,7 @@ namespace NowPlaying.Infrastructure.Spotify
             catch (SocketException ex)
             {
                 throw new InvalidOperationException(
-                    "Port 8765 is already in use, so the Spotify login callback cannot start. Close the other program using that port and try again.",
+                    $"Port {CallbackUri.Port} is already in use, so the Spotify login callback cannot start. Close the other program using that port and try again.",
                     ex);
             }
 
@@ -350,7 +354,7 @@ namespace NowPlaying.Infrastructure.Spotify
                 // The callback page is only rendered after CompleteLoginAsync has exchanged the
                 // code and stored the connection; see WaitForCallbackAsync.
                 await WaitForCallbackAsync(listener, state,
-                    code => CompleteLoginAsync(clientId, code, verifier),
+                    code => CompleteLoginAsync(code, verifier),
                     OAuthCallbackTimeout, OAuthConnectionTimeout, _disposeCts.Token);
                 return true;
             }
@@ -372,9 +376,9 @@ namespace NowPlaying.Infrastructure.Spotify
         // can drive it through StubHttpMessageHandler without opening a browser. The refresh-token
         // check runs before any config mutation so a response without refresh_token can never clear
         // an existing working token; the caller gets a clear error instead.
-        internal async Task CompleteLoginAsync(string clientId, string code, string verifier)
+        internal async Task CompleteLoginAsync(string code, string verifier)
         {
-            TokenResponse token = await ExchangeAuthorizationCodeAsync(clientId, code, verifier);
+            TokenResponse token = await ExchangeAuthorizationCodeAsync(code, verifier);
             if (string.IsNullOrEmpty(token.RefreshToken))
             {
                 throw new InvalidOperationException("Spotify did not return a refresh token. Try connecting again.");
@@ -388,9 +392,10 @@ namespace NowPlaying.Infrastructure.Spotify
             string previousScopes = _config.GrantedScopes;
             try
             {
-                _config.SpotifyClientId = clientId;
+                _config.SpotifyClientId = ClientId;
                 _config.SetRefreshToken(token.RefreshToken);
                 if (!string.IsNullOrEmpty(token.Scope)) _config.GrantedScopes = token.Scope;
+                else if (!string.Equals(previousClientId, ClientId, StringComparison.Ordinal)) _config.GrantedScopes = string.Empty;
                 if (!_config.TrySave())
                 {
                         throw new InvalidOperationException(
@@ -407,6 +412,7 @@ namespace NowPlaying.Infrastructure.Spotify
 
             _pendingCredentialSave = false;
             _credentialSaveRetryUtc = DateTime.MinValue;
+            _grantedScopes = _config.GrantedScopes ?? string.Empty;
             ApplyToken(token);
             ClearRateLimits();
             _reconnectRequired = false;
@@ -2143,7 +2149,7 @@ namespace NowPlaying.Infrastructure.Spotify
                     return false;
                 }
 
-                string refreshToken = _config.GetRefreshToken();
+                string refreshToken = IsConnected ? _config.GetRefreshToken() : null;
                 if (string.IsNullOrEmpty(refreshToken))
                 {
                     throw new InvalidOperationException("Spotify is not connected. Open Settings and connect your account.");
@@ -2153,7 +2159,7 @@ namespace NowPlaying.Infrastructure.Spotify
                 {
                     { "grant_type", "refresh_token" },
                     { "refresh_token", refreshToken },
-                    { "client_id", _config.SpotifyClientId }
+                    { "client_id", ClientId }
                 };
 
                 TokenResponse token = null;
@@ -2294,7 +2300,7 @@ namespace NowPlaying.Infrastructure.Spotify
             {
                 return "Spotify login has expired or was revoked. Reconnect Spotify in Settings.";
             }
-            return "Spotify rejected this app's client ID. Check the Client ID in Settings and reconnect.";
+            return "Spotify rejected this app's client ID. The app registration may need to be updated.";
         }
 
         private static string RefreshFailureMessage(TokenRequestException failure)
@@ -2347,14 +2353,14 @@ namespace NowPlaying.Infrastructure.Spotify
             return false;
         }
 
-        private async Task<TokenResponse> ExchangeAuthorizationCodeAsync(string clientId, string code, string verifier)
+        private async Task<TokenResponse> ExchangeAuthorizationCodeAsync(string code, string verifier)
         {
             var form = new Dictionary<string, string>
             {
                 { "grant_type", "authorization_code" },
                 { "code", code },
                 { "redirect_uri", RedirectUri },
-                { "client_id", clientId },
+                { "client_id", ClientId },
                 { "code_verifier", verifier }
             };
             return await PostTokenRequestAsync(form);
@@ -2433,10 +2439,10 @@ namespace NowPlaying.Infrastructure.Spotify
             return scopeChanged;
         }
 
-        internal static string BuildAuthorizeUrl(string clientId, string challenge, string state)
+        internal static string BuildAuthorizeUrl(string challenge, string state)
         {
             return AuthorizeEndpoint +
-                   "?client_id=" + Uri.EscapeDataString(clientId) +
+                   "?client_id=" + Uri.EscapeDataString(ClientId) +
                    "&response_type=code" +
                    "&redirect_uri=" + Uri.EscapeDataString(RedirectUri) +
                    "&scope=" + Uri.EscapeDataString(Scopes) +
@@ -2770,7 +2776,7 @@ namespace NowPlaying.Infrastructure.Spotify
 
             int queryStart = target.IndexOf('?');
             string path = queryStart >= 0 ? target.Substring(0, queryStart) : target;
-            if (!string.Equals(path, "/callback", StringComparison.Ordinal))
+            if (!string.Equals(path, CallbackUri.AbsolutePath, StringComparison.Ordinal))
             {
                 return OAuthCallbackRequest.Rejected(OAuthCallbackKind.WrongPath, 404);
             }

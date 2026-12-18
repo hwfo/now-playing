@@ -17,6 +17,8 @@ namespace NowPlaying.Hosting
                 .AddInMemoryCollection(provider.GetRequiredService<UserSettingsFile>().ReadOverrides())
                 .Build());
             AddRuntimeOptions(services);
+            AddEmbeddedOptions<SpotifyOAuthOptions>(services,
+                AppDefaults.Configuration.GetRequiredSection(SpotifyOAuthOptions.SectionName));
             AddEmbeddedOptions<PreferenceOptions>(services,
                 AppDefaults.Configuration.GetRequiredSection(PreferenceOptions.SectionName), "Embedded");
             services.AddOptions<PreferenceOptions>()

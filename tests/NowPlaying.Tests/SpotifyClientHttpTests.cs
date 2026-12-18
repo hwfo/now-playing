@@ -34,7 +34,7 @@ namespace NowPlaying.Tests
         {
             var config = new UserSettings
             {
-                SpotifyClientId = "client-id",
+                SpotifyClientId = SpotifyClient.ClientId,
                 GrantedScopes =
                     "user-read-currently-playing user-read-playback-state user-modify-playback-state " +
                     "user-read-private user-library-read user-library-modify " +
@@ -90,7 +90,7 @@ namespace NowPlaying.Tests
             Dictionary<string, string> form = SpotifyClient.ParseQuery(tokenRequest.Body);
             Assert.Equal("refresh_token", form["grant_type"]);
             Assert.Equal("refresh-token", form["refresh_token"]);
-            Assert.Equal("client-id", form["client_id"]);
+            Assert.Equal(SpotifyClient.ClientId, form["client_id"]);
             Assert.False(form.ContainsKey("code"));
 
             RecordedRequest playbackRequest = requests[1];
