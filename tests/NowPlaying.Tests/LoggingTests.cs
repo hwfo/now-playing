@@ -33,7 +33,7 @@ namespace NowPlaying.Tests
             {
                 var failure = new IOException("diagnostic output is not writable");
                 Assert.Same(failure, Assert.Throws<IOException>(() =>
-                    Program.RunWithFatalLogging(() => throw failure, logger)));
+                    Logging.RunWithFatalLogging(() => throw failure, logger)));
             }
 
             string text = File.ReadAllText(SingleLogFile(temp));

@@ -54,6 +54,7 @@
   <ItemGroup>
     <PackageReference Include="Akavache.Sqlite3" Version="15.0.0" />
     <PackageReference Include="Akavache.SystemTextJson" Version="15.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageReference Include="MinVer" Version="8.0.0" PrivateAssets="All" />
     <PackageReference Include="Serilog" Version="4.4.2" />
     <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />

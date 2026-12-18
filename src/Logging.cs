@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using Serilog;
 using Serilog.Core;
 using Serilog.Debugging;
@@ -55,6 +56,40 @@ namespace NowPlaying
         public static string FilePattern
         {
             get { return Path.Combine(DirectoryPath, FileNamePattern); }
+        }
+
+        internal static int RunApplication(Func<int> run)
+        {
+            Initialize();
+            UnhandledExceptionEventHandler domainHandler = (_, e) =>
+                Log.Fatal(e.ExceptionObject as Exception, "Unhandled application exception");
+            ThreadExceptionEventHandler uiHandler = (_, e) =>
+                Log.Fatal(e.Exception, "Unhandled UI exception");
+            try
+            {
+                AppDomain.CurrentDomain.UnhandledException += domainHandler;
+                Application.ThreadException += uiHandler;
+                return RunWithFatalLogging(run, Log.Logger);
+            }
+            finally
+            {
+                Application.ThreadException -= uiHandler;
+                AppDomain.CurrentDomain.UnhandledException -= domainHandler;
+                Shutdown();
+            }
+        }
+
+        internal static int RunWithFatalLogging(Func<int> run, ILogger logger)
+        {
+            try
+            {
+                return run();
+            }
+            catch (Exception ex)
+            {
+                logger.Fatal(ex, "Now Playing startup, diagnostic or message loop terminated");
+                throw;
+            }
         }
 
         public static void Initialize()
