@@ -1,4 +1,5 @@
 using System;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Application.Playback
 {
@@ -13,11 +14,11 @@ namespace NowPlaying.Application.Playback
     // for the heart and playlist checks.
     internal static class LocalTrackResolvePolicy
     {
-        internal static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(500);
-        internal static readonly TimeSpan InitialRetryDelay = TimeSpan.FromSeconds(2);
-        internal static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
-        internal static readonly TimeSpan RateLimitBuffer = TimeSpan.FromMilliseconds(250);
-        internal const int MaxAutomaticAttempts = 5;
+        internal static TimeSpan SettleDelay => RuntimeOptions.Defaults.Playback.SettleDelay;
+        internal static TimeSpan InitialRetryDelay => RuntimeOptions.Defaults.Playback.InitialRetryDelay;
+        internal static TimeSpan MaxRetryDelay => RuntimeOptions.Defaults.Playback.MaxRetryDelay;
+        internal static TimeSpan RateLimitBuffer => RuntimeOptions.Defaults.Playback.RateLimitBuffer;
+        internal static int MaxAutomaticAttempts => RuntimeOptions.Defaults.Playback.MaxAutomaticAttempts;
 
         // A delayed automatic resolve runs only if the card is still alive, connected, the track
         // is still the current one and no newer track has taken over the resolve slot.

@@ -26,7 +26,7 @@ namespace NowPlaying.Presentation.Forms
             "Local session"
         };
 
-        private readonly AppConfig _config;
+        private readonly UserSettings _config;
         private readonly SpotifyClient _spotify;
         private readonly Action _onChanged;
         private readonly Action<int> _onOpacityPreview;
@@ -49,7 +49,7 @@ namespace NowPlaying.Presentation.Forms
         private bool _connecting;
         private bool _shutdownClose;
 
-        public SettingsForm(AppConfig config, SpotifyClient spotify, Action onChanged,
+        public SettingsForm(UserSettings config, SpotifyClient spotify, Action onChanged,
             Action<int> onOpacityPreview) : this(config, spotify, onChanged, onOpacityPreview, 0)
         {
         }
@@ -64,7 +64,7 @@ namespace NowPlaying.Presentation.Forms
         // dialog's real logic without a browser, a real clipboard, the registry, a modal message
         // box or a real settings file. Production callers use the Spotify client, Clipboard,
         // StartupManager and the app's own config path.
-        internal SettingsForm(AppConfig config, SpotifyClient spotify, Action onChanged,
+        internal SettingsForm(UserSettings config, SpotifyClient spotify, Action onChanged,
             Action<int> onOpacityPreview, int simulatedDpi, Func<DialogResult> saveFailurePrompt = null,
             Func<string, Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
             Func<bool> readStartup = null, Action<bool> writeStartup = null,

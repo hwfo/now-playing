@@ -249,6 +249,7 @@ LICENSE                  MIT
 README.md                this file
 PRIVACY.md               privacy policy
 NowPlaying.csproj        .NET 10 WinForms project (single-file publish, installer target)
+appsettings.json         embedded defaults for preferences, runtime tuning, and theme
 global.json              .NET 10 SDK version selection (10.0.4xx) and Microsoft.Testing.Platform runner opt-in
 NuGet.config             package sources for restore
 installer/NowPlaying.iss Inno Setup definition
@@ -263,7 +264,8 @@ src/
   MediaSessionReader.cs  Windows media session + album art
   SpotifyClient.cs       PKCE OAuth + Spotify Web API playback, library and playlist calls
   ReleaseYearLookup.cs   Deezer release-year lookup
-  AppConfig.cs           JSON settings + DPAPI token storage
+  UserSettings.cs       bound preferences and DPAPI token protection
+  UserSettingsFile.cs   per-user configuration source and atomic writer
   Logging.cs             log setup, limits, throttle, SelfLog
   MediaCache.cs          cover/metadata disk cache
   PlaylistCache.cs       cached list of the user's editable playlists
@@ -325,6 +327,8 @@ While either dialog is open, tray clicks do not show or activate the card, so th
 
 **Settings could not be saved, or settings could not be read**
 A failed save is reported (for pin and window-position changes only the log records it); when you close Settings it keeps the dialog (and its controls) open unless you choose to close without saving. When the app exits, including while Settings is open, it makes a best-effort save with no save-failure prompt. If `config.json` cannot be read or parsed, the app starts with defaults, leaves the unreadable file in place and saves a copy as `config.json.corrupt-<timestamp>` beside it when possible, and skips the first-run onboarding; a later settings save writes a fresh `config.json`. Reconnect Spotify in Settings if the connection was lost. Writes use a temporary file and leave the previous file in place if the save fails.
+
+The published executable embeds `appsettings.json`; it does not need a separate settings file beside it. `%APPDATA%\NowPlaying\config.json` overrides only user preferences and connection settings. Runtime tuning and theme defaults are changed in the source `appsettings.json` and take effect after rebuilding.
 
 **Logs**
 Logs are plain text in `%APPDATA%\NowPlaying\nowplaying-*.log`. Each day has its own file (`nowplaying-YYYYMMDD.log`) and size rolls add numbered suffixes (`nowplaying-YYYYMMDD_001.log`, `_002`, …). A file rolls at 10 MB; one whole event may push it slightly over. At most 7 files are kept in total, including the current one, so retention is by file count and the files may cover fewer than 7 days; the worst case is roughly 70 MB. Diagnostics and second launches append to the same current file. The first occurrence of a warning is logged and an identical repeat is written at most once per minute; distinct failures and recoveries are logged promptly. Lines carry a timestamp, a level (`INF`, `WRN`, `ERR`, `FTL`) and a message; exceptions and stack traces follow the line that reported them. The log contains track titles/artists, resolved Spotify track ids, like and playlist actions, and operational details, never tokens, Authorization headers or OAuth codes. Logging's internal diagnostics go to trace/debugger output, not a file. Configuration is in `%APPDATA%\NowPlaying\config.json`.

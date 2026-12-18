@@ -13,7 +13,7 @@ using NowPlaying.Properties;
 
 namespace NowPlaying.Hosting
 {
-    internal sealed class DiagnosticCommands
+    internal sealed class DiagnosticCommands(Lazy<ConfigLoadResult> settings)
     {
         public void Run(StartupOptions options)
         {
@@ -35,9 +35,9 @@ namespace NowPlaying.Hosting
             }
         }
 
-        private static void RenderPreview(string path, bool sample, bool lookupYear, bool forcePlaying, bool useApi)
+        private void RenderPreview(string path, bool sample, bool lookupYear, bool forcePlaying, bool useApi)
         {
-            var config = AppConfig.Load();
+            var config = settings.Value.Config;
             using var cache = new MediaCache();
             TrackInfo info;
             string source;
@@ -127,9 +127,9 @@ namespace NowPlaying.Hosting
             }
         }
 
-        private static void WriteComparison(string path)
+        private void WriteComparison(string path)
         {
-            var config = AppConfig.Load();
+            var config = settings.Value.Config;
             using var cache = new MediaCache();
             TrackInfo apiInfo = null;
             TrackInfo localInfo = new MediaSessionReader().ReadAsync().GetAwaiter().GetResult();
@@ -164,9 +164,9 @@ namespace NowPlaying.Hosting
                    " | coverBytes=" + (info.CoverBytes == null ? 0 : info.CoverBytes.Length);
         }
 
-        private static void RenderSettingsPreview(string path)
+        private void RenderSettingsPreview(string path)
         {
-            var config = AppConfig.Load();
+            var config = settings.Value.Config;
             using (var spotify = new SpotifyClient(config))
             using (var form = new SettingsForm(config, spotify, delegate { }, delegate { }))
             {

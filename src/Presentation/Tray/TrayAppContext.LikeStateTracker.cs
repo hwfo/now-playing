@@ -1,5 +1,6 @@
 using System;
 using NowPlaying.Models;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Presentation.Tray
 {
@@ -11,7 +12,7 @@ namespace NowPlaying.Presentation.Tray
         // an id; a null/failed check leaves the state unknown so a later check is allowed.
         internal sealed class LikeStateTracker
         {
-            private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(1);
+            private static TimeSpan RefreshInterval => RuntimeOptions.Defaults.Tray.LikeRefreshInterval;
             private readonly TimeProvider _clock;
             private DateTimeOffset _lastConfirmedUtc;
             private long _generation;

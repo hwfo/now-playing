@@ -8,9 +8,9 @@ namespace NowPlaying.Tests
 {
     public sealed class SpotifyClientStateTests
     {
-        private static AppConfig ConnectedConfig(string scopes = "user-read-currently-playing")
+        private static UserSettings ConnectedConfig(string scopes = "user-read-currently-playing")
         {
-            return new AppConfig
+            return new UserSettings
             {
                 SpotifyClientId = "client-id",
                 RefreshTokenProtected = "protected-token",
@@ -85,7 +85,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void CapabilityFlags_AreFalseWhenDisconnectedEvenWithStoredScopes()
         {
-            var disconnected = new AppConfig
+            var disconnected = new UserSettings
             {
                 SpotifyClientId = "client-id",
                 GrantedScopes = "user-modify-playback-state user-library-read user-library-modify " +
@@ -121,7 +121,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = Path.Combine(temp.Path, "config.json");
-                var config = new AppConfig(path)
+                var config = new UserSettings(path)
                 {
                     SpotifyClientId = "client-id",
                     RefreshTokenProtected = "protected-token",
@@ -154,7 +154,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void IsRateLimited_IsFalseOnANewClient()
         {
-            using (var client = new SpotifyClient(new AppConfig()))
+            using (var client = new SpotifyClient(new UserSettings()))
             {
                 Assert.False(client.IsRateLimited);
             }

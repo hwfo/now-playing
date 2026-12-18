@@ -5,16 +5,17 @@ using System.Windows.Forms;
 using Serilog;
 using NowPlaying.Application.Startup;
 using NowPlaying.Presentation.Tray;
+using NowPlaying.Properties;
 using WinFormsApplication = System.Windows.Forms.Application;
 
 namespace NowPlaying.Hosting
 {
-    internal sealed partial class SingleInstance
+    internal sealed partial class SingleInstance(Lazy<ConfigLoadResult> settings)
     {
         private const string MutexName = @"Local\NowPlaying.SingleInstance";
         private const string ShowEventName = @"Local\NowPlaying.Show";
         private const string SettingsEventName = @"Local\NowPlaying.Settings";
-        private const int ListenerJoinTimeoutMs = 5000;
+        private static int ListenerJoinTimeoutMs => RuntimeOptions.Defaults.Startup.ListenerJoinTimeoutMs;
 
         internal const int ExitCodeSuccess = 0;
         internal const int ExitCodeInstanceBusy = 2;
@@ -126,7 +127,7 @@ namespace NowPlaying.Hosting
             using (var settingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SettingsEventName))
             using (var stopEvent = new ManualResetEvent(false))
             {
-                var context = new TrayAppContext(showOnStart, options.Settings);
+                var context = new TrayAppContext(settings.Value, showOnStart, options.Settings);
                 _context = context;
 
                 Thread listener = null;

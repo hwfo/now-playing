@@ -15,7 +15,7 @@ namespace NowPlaying.Presentation.Forms
 {
     internal sealed class NowPlayingForm : Form
     {
-        private readonly AppConfig _config;
+        private readonly UserSettings _config;
         private readonly int _simulatedDpi;
         private readonly CoverView _cover;
         private readonly TextBlock _title;
@@ -60,9 +60,9 @@ namespace NowPlaying.Presentation.Forms
 
         // How long after a deactivation hide a tray click still counts as the click that caused
         // it. The click event follows the deactivation by a few milliseconds.
-        private const int DeactivationHideWindowMs = 300;
+        private static int DeactivationHideWindowMs => RuntimeOptions.Defaults.Tray.DeactivationHideWindowMs;
 
-        public NowPlayingForm(AppConfig config) : this(config, 0)
+        public NowPlayingForm(UserSettings config) : this(config, 0)
         {
         }
 
@@ -71,7 +71,7 @@ namespace NowPlaying.Presentation.Forms
         // suspended until the children exist so WinForms scales the form and every child
         // together; assigning AutoScaleDimensions before the children were added grew the form
         // but left the children at their unscaled 96-DPI coordinates.
-        internal NowPlayingForm(AppConfig config, int simulatedDpi)
+        internal NowPlayingForm(UserSettings config, int simulatedDpi)
         {
             _config = config;
             _pinned = config.PinWindow;

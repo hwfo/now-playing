@@ -655,7 +655,7 @@ namespace NowPlaying.Tests
         [Fact]
         public async Task CompleteLoginAsync_WithoutRefreshTokenThrowsAndKeepsTheExistingToken()
         {
-            var config = new AppConfig
+            var config = new UserSettings
             {
                 SpotifyClientId = "client-id",
                 GrantedScopes = "user-read-currently-playing"

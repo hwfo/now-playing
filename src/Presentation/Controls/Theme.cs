@@ -1,66 +1,69 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Presentation.Controls
 {
     internal static class Theme
     {
-        public static readonly Color Background = Color.FromArgb(17, 17, 17);
-        public static readonly Color BackgroundTop = Color.FromArgb(28, 28, 28);
-        public static readonly Color Surface = Color.FromArgb(24, 24, 24);
-        public static readonly Color Border = Color.FromArgb(48, 48, 48);
-        public static readonly Color Text = Color.FromArgb(245, 245, 245);
-        public static readonly Color Muted = Color.FromArgb(166, 166, 166);
+        private static RuntimeOptions.ThemeOptions Options => RuntimeOptions.Defaults.Theme;
+
+        public static readonly Color Background = ColorTranslator.FromHtml(Options.Colors.Background);
+        public static readonly Color BackgroundTop = ColorTranslator.FromHtml(Options.Colors.BackgroundTop);
+        public static readonly Color Surface = ColorTranslator.FromHtml(Options.Colors.Surface);
+        public static readonly Color Border = ColorTranslator.FromHtml(Options.Colors.Border);
+        public static readonly Color Text = ColorTranslator.FromHtml(Options.Colors.Text);
+        public static readonly Color Muted = ColorTranslator.FromHtml(Options.Colors.Muted);
         // 138,138,138 keeps small informational text (Settings hints, About facts, card
         // status, disabled labels) at or above WCAG AA 4.5:1 on #111111, #1C1C1C and #202020.
-        public static readonly Color Faint = Color.FromArgb(138, 138, 138);
+        public static readonly Color Faint = ColorTranslator.FromHtml(Options.Colors.Faint);
         // Dark text and glyphs drawn on Accent / AccentDim fills (selected segment, check mark,
         // circle-check). OnAccent on AccentDim is 4.67:1, so a disabled selected segment stays
         // readable instead of pairing a dim text colour with a bright accent fill.
-        public static readonly Color OnAccent = Color.FromArgb(8, 35, 18);
+        public static readonly Color OnAccent = ColorTranslator.FromHtml(Options.Colors.OnAccent);
         // The playing status used to pass Color.FromArgb(176, Theme.Accent) to TextRenderer,
         // which ignores the alpha byte. This is that 69% accent pre-blended over the card's
         // dark background, kept opaque and above WCAG AA on the card gradient.
-        public static readonly Color StatusPlaying = Color.FromArgb(28, 155, 73);
+        public static readonly Color StatusPlaying = ColorTranslator.FromHtml(Options.Colors.StatusPlaying);
         // "Rate limited" / "API unavailable" status and reconnect notices.
-        public static readonly Color Warning = Color.FromArgb(230, 190, 90);
+        public static readonly Color Warning = ColorTranslator.FromHtml(Options.Colors.Warning);
         // Outline/fill for disabled controls that would otherwise use the brighter enabled
         // border or the accent fill, so a disabled state stays distinguishable.
-        public static readonly Color DisabledBorder = Color.FromArgb(90, 90, 90);
-        public static readonly Color Accent = Color.FromArgb(30, 215, 96);
-        public static readonly Color AccentDim = Color.FromArgb(24, 156, 72);
-        public static readonly Color Track = Color.FromArgb(42, 42, 42);
+        public static readonly Color DisabledBorder = ColorTranslator.FromHtml(Options.Colors.DisabledBorder);
+        public static readonly Color Accent = ColorTranslator.FromHtml(Options.Colors.Accent);
+        public static readonly Color AccentDim = ColorTranslator.FromHtml(Options.Colors.AccentDim);
+        public static readonly Color Track = ColorTranslator.FromHtml(Options.Colors.Track);
 
         // Layout and paint metrics are authored at 96 DPI. WinForms scales control bounds from
         // the display DPI; owner-drawn paint has to apply the same factor to its device-pixel
         // constants, and the rounded-corner region has to match the painted radius.
         public const float DesignDpi = 96f;
 
-        public static readonly Font TitleFont = MakeFont("Segoe UI Semibold", 13.5f, FontStyle.Regular);
-        public static readonly Font ArtistFont = MakeFont("Segoe UI", 10.5f, FontStyle.Regular);
-        public static readonly Font BodyFont = MakeFont("Segoe UI", 9.5f, FontStyle.Regular);
-        public static readonly Font SmallFont = MakeFont("Segoe UI", 8.75f, FontStyle.Regular);
-        public static readonly Font TinyFont = MakeFont("Segoe UI Semibold", 7.5f, FontStyle.Regular);
-        public static readonly Font HeadingFont = MakeFont("Segoe UI Semibold", 19f, FontStyle.Regular);
-        public static readonly Font SectionFont = MakeFont("Segoe UI Semibold", 10.5f, FontStyle.Regular);
+        public static readonly Font TitleFont = MakeFont(Options.Fonts.TitleFont);
+        public static readonly Font ArtistFont = MakeFont(Options.Fonts.ArtistFont);
+        public static readonly Font BodyFont = MakeFont(Options.Fonts.BodyFont);
+        public static readonly Font SmallFont = MakeFont(Options.Fonts.SmallFont);
+        public static readonly Font TinyFont = MakeFont(Options.Fonts.TinyFont);
+        public static readonly Font HeadingFont = MakeFont(Options.Fonts.HeadingFont);
+        public static readonly Font SectionFont = MakeFont(Options.Fonts.SectionFont);
         // Shared per-control fonts: they live for the process, like the text fonts above, so
         // controls never own (or double-dispose) a Font. IconButton's default and the card's
         // heart/plus glyphs, plus the tray menu's bold "Show now playing" item, use these.
-        public static readonly Font IconFont = MakeFont("Segoe UI", 10f, FontStyle.Regular);
-        public static readonly Font SymbolFont = MakeFont("Segoe UI Symbol", 19f, FontStyle.Regular);
-        public static readonly Font BodyBoldFont = MakeFont("Segoe UI", 9.5f, FontStyle.Bold);
+        public static readonly Font IconFont = MakeFont(Options.Fonts.IconFont);
+        public static readonly Font SymbolFont = MakeFont(Options.Fonts.SymbolFont);
+        public static readonly Font BodyBoldFont = MakeFont(Options.Fonts.BodyBoldFont);
 
-        private static Font MakeFont(string family, float size, FontStyle style)
+        private static Font MakeFont(RuntimeOptions.FontOptions font)
         {
             try
             {
-                return new Font(family, size, style, GraphicsUnit.Point);
+                return new Font(font.Family, font.Size, font.Style, GraphicsUnit.Point);
             }
             catch (Exception ex)
             {
-                Serilog.Log.Warning(ex, "Could not create the {Family} font; using the fallback font", family);
-                return new Font("Segoe UI", size, style, GraphicsUnit.Point);
+                Serilog.Log.Warning(ex, "Could not create the {Family} font; using the fallback font", font.Family);
+                return new Font(Options.FallbackFontFamily, font.Size, font.Style, GraphicsUnit.Point);
             }
         }
 

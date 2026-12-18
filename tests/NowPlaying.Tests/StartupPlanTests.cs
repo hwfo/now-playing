@@ -16,7 +16,7 @@ namespace NowPlaying.Tests
         [InlineData(true, true)]
         public void FirstRunAlwaysShowsTheCardAndMarksItDoneOnce(bool pinned, bool showOnStart)
         {
-            var config = new AppConfig { FirstRunDone = false, PinWindow = pinned };
+            var config = new UserSettings { FirstRunDone = false, PinWindow = pinned };
 
             StartupPlan plan = TrayAppContext.PlanStartup(config, showOnStart);
 
@@ -30,7 +30,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void FirstRunShowsTheCardWhileTheFlagIsStillFalseAndSavesOnlyAfterward()
         {
-            var config = new AppConfig { FirstRunDone = false, PinWindow = false };
+            var config = new UserSettings { FirstRunDone = false, PinWindow = false };
             var events = new List<string>();
             bool firstRunDoneWhenShown = true;
             int saves = 0;
@@ -60,7 +60,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                var firstLaunch = new AppConfig { FirstRunDone = false, PinWindow = false };
+                var firstLaunch = new UserSettings { FirstRunDone = false, PinWindow = false };
                 bool shownOnFirstLaunch = false;
 
                 TrayAppContext.ApplyStartupPlan(firstLaunch, false,
@@ -68,7 +68,7 @@ namespace NowPlaying.Tests
                     delegate { firstLaunch.Save(path); });
 
                 Assert.True(shownOnFirstLaunch);
-                AppConfig secondLaunch = AppConfig.Load(path);
+                UserSettings secondLaunch = TestSettingsFile.Load(path);
                 Assert.True(secondLaunch.FirstRunDone);
 
                 bool shownOnSecondLaunch = false;
@@ -88,7 +88,7 @@ namespace NowPlaying.Tests
         [InlineData(false, true)]
         public void ReturningLaunchShowsTheCardWithoutSavingAgain(bool pinned, bool showOnStart)
         {
-            var config = new AppConfig { FirstRunDone = true, PinWindow = pinned };
+            var config = new UserSettings { FirstRunDone = true, PinWindow = pinned };
             var events = new List<string>();
 
             bool shown = TrayAppContext.ApplyStartupPlan(config, showOnStart,
@@ -103,7 +103,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void ReturningUnpinnedLaunchStaysHiddenWithoutSaving()
         {
-            var config = new AppConfig { FirstRunDone = true, PinWindow = false };
+            var config = new UserSettings { FirstRunDone = true, PinWindow = false };
             var events = new List<string>();
 
             bool shown = TrayAppContext.ApplyStartupPlan(config, false,
@@ -136,7 +136,7 @@ namespace NowPlaying.Tests
         public void FailedLoadNeverMarksFirstRunDoneAndOnlyShowsWhenRequested(
             bool showOnStart, bool pinned, bool expectedShow)
         {
-            var config = new AppConfig { FirstRunDone = false, PinWindow = pinned };
+            var config = new UserSettings { FirstRunDone = false, PinWindow = pinned };
 
             StartupPlan plan =
                 TrayAppContext.PlanStartup(config, showOnStart, allowFirstRun: false);
@@ -149,7 +149,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void FailedLoadApplyStartupPlanNeitherShowsNorSavesTheFirstRunFlag()
         {
-            var config = new AppConfig { FirstRunDone = false, PinWindow = false };
+            var config = new UserSettings { FirstRunDone = false, PinWindow = false };
             var events = new List<string>();
 
             bool shown = TrayAppContext.ApplyStartupPlan(config, false,
@@ -172,7 +172,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path); // make saving to path fail until it is removed
-                var config = new AppConfig { FirstRunDone = false, PinWindow = false };
+                var config = new UserSettings { FirstRunDone = false, PinWindow = false };
                 bool shown = false;
                 bool saved = true;
 
@@ -186,7 +186,7 @@ namespace NowPlaying.Tests
 
                 Directory.Delete(path);
                 Assert.True(config.TrySave(path));
-                Assert.True(AppConfig.Load(path).FirstRunDone);
+                Assert.True(TestSettingsFile.Load(path).FirstRunDone);
             }
         }
     }

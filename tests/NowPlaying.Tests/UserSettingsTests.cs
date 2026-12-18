@@ -3,16 +3,24 @@ using System.IO;
 using System.Text;
 using System.Threading.Tasks;
 using Xunit;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using NowPlaying.Hosting;
 using NowPlaying.Properties;
 
 namespace NowPlaying.Tests
 {
-    public sealed class AppConfigTests
+    /// <summary>
+    /// Covers preference defaults, overrides, and file recovery through application registration
+    /// using temporary files. Spotify credential persistence is covered separately.
+    /// </summary>
+    public sealed class UserSettingsTests
     {
         [Fact]
         public void NewConfig_HasDocumentedDefaults()
         {
-            var config = new AppConfig();
+            var config = new UserSettings();
 
             Assert.Equal(string.Empty, config.SpotifyClientId);
             Assert.Equal(string.Empty, config.RefreshTokenProtected);
@@ -31,8 +39,90 @@ namespace NowPlaying.Tests
         [Fact]
         public void Paths_AreUnderThePerUserApplicationDataFolder()
         {
-            Assert.EndsWith(Path.Combine("NowPlaying", "config.json"), AppConfig.FilePath);
-            Assert.Equal(Path.GetDirectoryName(AppConfig.FilePath), AppConfig.DirectoryPath);
+            Assert.EndsWith(Path.Combine("NowPlaying", "config.json"), UserSettingsFile.FilePath);
+            Assert.Equal(Path.GetDirectoryName(UserSettingsFile.FilePath), UserSettingsFile.DirectoryPath);
+        }
+
+        [Fact]
+        public void UserFile_OverridesPreferencesButCannotSetRuntimeOptions()
+        {
+            using var temp = new TempDirectory();
+            string path = temp.File("config.json");
+            File.WriteAllText(path, """
+                {
+                  "Opacity": 35,
+                  "Runtime:Playback:ApiVisibleIntervalMs": 1,
+                  "Preferences:UseAlbumArtTrayIcon": false
+                }
+                """);
+
+            using var services = new ServiceCollection().AddNowPlaying(path).BuildServiceProvider();
+            var config = services.GetRequiredService<Lazy<ConfigLoadResult>>().Value.Config;
+            var configuration = services.GetRequiredService<IConfiguration>();
+
+            Assert.Equal(35, config.Opacity);
+            Assert.True(config.UseAlbumArtTrayIcon);
+            Assert.Equal("5000", configuration["Runtime:Playback:ApiVisibleIntervalMs"]);
+        }
+
+        [Fact]
+        public async Task ValidateOnStart_LeavesCorruptUserFileRecoveryDeferredUntilPreferencesAreUsed()
+        {
+            using var temp = new TempDirectory();
+            string path = temp.File("config.json");
+            File.WriteAllText(path, "{");
+            using var services = new ServiceCollection().AddNowPlaying(path).BuildServiceProvider();
+
+            await services.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(TestContext.Current.CancellationToken);
+
+            Assert.Empty(Directory.GetFiles(temp.Path, "config.json.corrupt-*"));
+
+            ConfigLoadResult loaded = services.GetRequiredService<Lazy<ConfigLoadResult>>().Value;
+            Assert.True(loaded.Failed);
+            Assert.True(File.Exists(loaded.BackupPath));
+        }
+
+        [Theory]
+        [InlineData("Runtime:Spotify:PlaylistItemsPageSize", "51", "PlaylistItemsPageSize")]
+        [InlineData("Runtime:Playback:ApiVisibleIntervalMs", "60001", "ApiVisibleIntervalMs")]
+        [InlineData("Runtime:Playback:SettleDelay", "-00:00:01", "SettleDelay")]
+        [InlineData("Runtime:Playback:SettleDelay", "00:00:05.001", "SettleDelay")]
+        [InlineData("Runtime:Logging:DefaultFileSizeLimitBytes", "2147483648", "DefaultFileSizeLimitBytes")]
+        [InlineData("Runtime:Logging:ThrottleInterval", "01:00:01", "ThrottleInterval")]
+        [InlineData("Runtime:Theme:Colors:Background", "not a color", "Background")]
+        [InlineData("Runtime:Theme:Fonts:IconFont:Size", "0", "Size")]
+        public async Task ValidateOnStart_RejectsInvalidRuntimeSections(string key, string value, string member)
+        {
+            using var temp = new TempDirectory();
+            using var invalid = new ConfigurationManager { [key] = value };
+            using var services = new ServiceCollection()
+                .AddNowPlaying(temp.File("config.json"))
+                .Configure<RuntimeOptions.SpotifyOptions>(options => invalid.GetSection("Runtime:Spotify").Bind(options))
+                .Configure<RuntimeOptions.PlaybackOptions>(options => invalid.GetSection("Runtime:Playback").Bind(options))
+                .Configure<RuntimeOptions.LoggingOptions>(options => invalid.GetSection("Runtime:Logging").Bind(options))
+                .Configure<RuntimeOptions.ColorOptions>(options => invalid.GetSection("Runtime:Theme:Colors").Bind(options))
+                .Configure<RuntimeOptions.FontOptions>("IconFont",
+                    options => invalid.GetSection("Runtime:Theme:Fonts:IconFont").Bind(options))
+                .BuildServiceProvider();
+
+            var validator = services.GetRequiredService<IAsyncStartupValidator>();
+            var error = await Assert.ThrowsAsync<OptionsValidationException>(
+                () => validator.ValidateAsync(TestContext.Current.CancellationToken));
+            Assert.Contains(member, error.Message, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Load_IgnoresCoordinatesOutsideTheVirtualScreenRange()
+        {
+            using var temp = new TempDirectory();
+            string path = temp.File("config.json");
+            File.WriteAllText(path, """{"WindowX":32767,"WindowY":-40,"PinWindow":true}""");
+
+            UserSettings settings = TestSettingsFile.Load(path);
+
+            Assert.Null(settings.WindowX);
+            Assert.Equal(-40, settings.WindowY);
+            Assert.True(settings.PinWindow);
         }
 
         [Fact]
@@ -41,7 +131,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                var original = new AppConfig
+                var original = new UserSettings
                 {
                     SpotifyClientId = "client-id",
                     RefreshTokenProtected = "protected-token",
@@ -57,7 +147,7 @@ namespace NowPlaying.Tests
                 };
 
                 original.Save(path);
-                AppConfig loaded = AppConfig.Load(path);
+                UserSettings loaded = TestSettingsFile.Load(path);
 
                 Assert.Equal(original.SpotifyClientId, loaded.SpotifyClientId);
                 Assert.Equal(original.RefreshTokenProtected, loaded.RefreshTokenProtected);
@@ -80,7 +170,7 @@ namespace NowPlaying.Tests
             {
                 string path = Path.Combine(temp.Path, "nested", "folder", "config.json");
 
-                new AppConfig().Save(path);
+                new UserSettings().Save(path);
 
                 Assert.True(File.Exists(path));
             }
@@ -93,7 +183,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
 
-                new AppConfig().Save(path);
+                new UserSettings().Save(path);
                 byte[] bytes = File.ReadAllBytes(path);
 
                 Assert.True(bytes.Length > 3);
@@ -107,7 +197,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                new AppConfig
+                new UserSettings
                 {
                     SpotifyClientId = "client",
                     RefreshTokenProtected = "token"
@@ -137,7 +227,7 @@ namespace NowPlaying.Tests
                 string path = temp.File("config.json");
                 File.WriteAllText(path, "{\"Opacity\":" + stored + "}");
 
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
 
                 Assert.Equal(expected, config.Opacity);
             }
@@ -151,7 +241,7 @@ namespace NowPlaying.Tests
                 string path = temp.File("config.json");
                 File.WriteAllText(path, "{\"Transparency\":10}");
 
-                Assert.Equal(90, AppConfig.Load(path).Opacity);
+                Assert.Equal(90, TestSettingsFile.Load(path).Opacity);
             }
         }
 
@@ -164,7 +254,7 @@ namespace NowPlaying.Tests
                 File.WriteAllText(path,
                     "{\"SpotifyClientId\":\"client\",\"RefreshTokenProtected\":\"token\"}");
 
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
 
                 Assert.Equal(MetadataSource.Auto, config.PreferredSource);
                 Assert.True(config.ShouldUseSpotifyApi(config.HasSpotifyConnection));
@@ -186,7 +276,7 @@ namespace NowPlaying.Tests
                 string path = temp.File("config.json");
                 File.WriteAllText(path, "{\"SourcePreference\":" + jsonValue + "}");
 
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
 
                 Assert.Equal(expected, config.SourcePreference);
                 Assert.Equal(expected, config.PreferredSource.ToString());
@@ -201,7 +291,7 @@ namespace NowPlaying.Tests
         public void ShouldUseSpotifyApi_ResolvesTheSourceAgainstTheConnection(
             int preference, bool connected, bool expected)
         {
-            var config = new AppConfig { PreferredSource = (MetadataSource)preference };
+            var config = new UserSettings { PreferredSource = (MetadataSource)preference };
 
             Assert.Equal(expected, config.ShouldUseSpotifyApi(connected));
         }
@@ -209,7 +299,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void ChoosingTheLocalSource_DoesNotClearTheSpotifyConnection()
         {
-            var config = new AppConfig
+            var config = new UserSettings
             {
                 SpotifyClientId = "client",
                 RefreshTokenProtected = "token",
@@ -223,7 +313,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void ClearSpotifyConnection_KeepsTheChosenSource()
         {
-            var config = new AppConfig
+            var config = new UserSettings
             {
                 SpotifyClientId = "client",
                 RefreshTokenProtected = "token",
@@ -245,7 +335,7 @@ namespace NowPlaying.Tests
                     "{\"spotifyClientId\":null,\"refreshTokenProtected\":null," +
                     "\"grantedScopes\":null,\"useAlbumArtTrayIcon\":false,\"opacity\":42}");
 
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
 
                 Assert.Equal(string.Empty, config.SpotifyClientId);
                 Assert.Equal(string.Empty, config.RefreshTokenProtected);
@@ -263,16 +353,16 @@ namespace NowPlaying.Tests
                 string path = temp.File("config.json");
                 File.WriteAllText(path, "{\"Opacity\":30,\"UnknownProperty\":\"value\"}");
 
-                Assert.Equal(30, AppConfig.Load(path).Opacity);
+                Assert.Equal(30, TestSettingsFile.Load(path).Opacity);
             }
         }
 
         [Fact]
         public void HasSpotifyConnection_RequiresBothCredentials()
         {
-            Assert.False(new AppConfig { SpotifyClientId = "client" }.HasSpotifyConnection);
-            Assert.False(new AppConfig { RefreshTokenProtected = "token" }.HasSpotifyConnection);
-            Assert.True(new AppConfig
+            Assert.False(new UserSettings { SpotifyClientId = "client" }.HasSpotifyConnection);
+            Assert.False(new UserSettings { RefreshTokenProtected = "token" }.HasSpotifyConnection);
+            Assert.True(new UserSettings
             {
                 SpotifyClientId = "client",
                 RefreshTokenProtected = "token"
@@ -282,7 +372,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void SetAndGetRefreshToken_RoundTripsThroughDpapi()
         {
-            var config = new AppConfig();
+            var config = new UserSettings();
 
             config.SetRefreshToken("refresh-token-value");
 
@@ -296,7 +386,7 @@ namespace NowPlaying.Tests
         [InlineData("")]
         public void SetRefreshToken_WithEmptyValueClearsToken(string token)
         {
-            var config = new AppConfig { RefreshTokenProtected = "existing" };
+            var config = new UserSettings { RefreshTokenProtected = "existing" };
 
             config.SetRefreshToken(token);
 
@@ -307,7 +397,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void ClearSpotifyConnection_RemovesCredentialsAndScopes()
         {
-            var config = new AppConfig
+            var config = new UserSettings
             {
                 SpotifyClientId = "client",
                 RefreshTokenProtected = "token",
@@ -330,7 +420,7 @@ namespace NowPlaying.Tests
                 string path = temp.File("config.json");
                 File.WriteAllText(path, "{\"Opacity\":25}", new UTF8Encoding(true));
 
-                Assert.Equal(25, AppConfig.Load(path).Opacity);
+                Assert.Equal(25, TestSettingsFile.Load(path).Opacity);
             }
         }
 
@@ -341,7 +431,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("missing.json");
 
-                ConfigLoadResult result = AppConfig.LoadWithResult(path);
+                ConfigLoadResult result = TestSettingsFile.LoadWithResult(path);
 
                 Assert.Equal(ConfigLoadStatus.FileMissing, result.Status);
                 Assert.False(result.Failed);
@@ -364,7 +454,7 @@ namespace NowPlaying.Tests
                     "{\"SpotifyClientId\":\"client\",\"RefreshTokenProtected\":\"protected-token\"," +
                     "\"Opacity\":73,\"FirstRunDone\":true}");
 
-                ConfigLoadResult result = AppConfig.LoadWithResult(path);
+                ConfigLoadResult result = TestSettingsFile.LoadWithResult(path);
 
                 Assert.Equal(ConfigLoadStatus.Loaded, result.Status);
                 Assert.False(result.Failed);
@@ -388,7 +478,7 @@ namespace NowPlaying.Tests
                     "\"PinWindow\":true,\"Opacity\":";
                 File.WriteAllText(path, corrupt);
 
-                ConfigLoadResult result = AppConfig.LoadWithResult(path);
+                ConfigLoadResult result = TestSettingsFile.LoadWithResult(path);
 
                 Assert.Equal(ConfigLoadStatus.Failed, result.Status);
                 Assert.True(result.Failed);
@@ -404,7 +494,7 @@ namespace NowPlaying.Tests
                 string backup = Assert.Single(Directory.GetFiles(temp.Path, "config.json.corrupt-*"));
                 Assert.Equal(corrupt, File.ReadAllText(backup));
                 Assert.Equal(backup, result.BackupPath);
-                Assert.False(AppConfig.Load(path).HasSpotifyConnection);
+                Assert.False(TestSettingsFile.Load(path).HasSpotifyConnection);
                 Assert.Equal(corrupt, File.ReadAllText(path));
             }
         }
@@ -421,7 +511,7 @@ namespace NowPlaying.Tests
                 ConfigLoadResult result;
                 using (var holder = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 {
-                    result = AppConfig.LoadWithResult(path);
+                    result = TestSettingsFile.LoadWithResult(path);
                 }
 
                 Assert.Equal(ConfigLoadStatus.Failed, result.Status);
@@ -439,7 +529,7 @@ namespace NowPlaying.Tests
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path);
 
-                ConfigLoadResult result = AppConfig.LoadWithResult(path);
+                ConfigLoadResult result = TestSettingsFile.LoadWithResult(path);
 
                 Assert.Equal(ConfigLoadStatus.Failed, result.Status);
                 Assert.False(result.Config.HasSpotifyConnection);
@@ -460,7 +550,7 @@ namespace NowPlaying.Tests
                 string path = temp.File("config.json");
                 File.WriteAllText(path, json);
 
-                ConfigLoadResult result = AppConfig.LoadWithResult(path);
+                ConfigLoadResult result = TestSettingsFile.LoadWithResult(path);
 
                 Assert.Equal(ConfigLoadStatus.Failed, result.Status);
                 Assert.Equal(json, File.ReadAllText(path));
@@ -481,8 +571,8 @@ namespace NowPlaying.Tests
                     "\"PinWindow\":\"true\",\"Opacity\":\"x\",\"FirstRunDone\":true," +
                     "\"WindowX\":\"nope\",\"WindowY\":\"140\"}");
 
-                ConfigLoadResult result = AppConfig.LoadWithResult(path);
-                AppConfig config = result.Config;
+                ConfigLoadResult result = TestSettingsFile.LoadWithResult(path);
+                UserSettings config = result.Config;
 
                 Assert.Equal(ConfigLoadStatus.Loaded, result.Status);
                 Assert.Null(result.BackupPath);
@@ -512,8 +602,8 @@ namespace NowPlaying.Tests
                     "{\"SpotifyClientId\":123,\"RefreshTokenProtected\":[\"protected\"]," +
                     "\"GrantedScopes\":true,\"UseAlbumArtTrayIcon\":false,\"Opacity\":73}");
 
-                ConfigLoadResult result = AppConfig.LoadWithResult(path);
-                AppConfig config = result.Config;
+                ConfigLoadResult result = TestSettingsFile.LoadWithResult(path);
+                UserSettings config = result.Config;
 
                 Assert.Equal(ConfigLoadStatus.Loaded, result.Status);
                 Assert.False(config.HasSpotifyConnection);
@@ -535,7 +625,7 @@ namespace NowPlaying.Tests
                     "{\"Opacity\":\"73\",\"WindowX\":\"120\",\"WindowY\":-40," +
                     "\"PinWindow\":\"false\",\"LookUpReleaseYear\":\"true\"}");
 
-                AppConfig config = AppConfig.LoadWithResult(path).Config;
+                UserSettings config = TestSettingsFile.LoadWithResult(path).Config;
 
                 Assert.Equal(73, config.Opacity);
                 Assert.Equal(120, config.WindowX);
@@ -553,11 +643,11 @@ namespace NowPlaying.Tests
                 string path = temp.File("config.json");
                 File.WriteAllText(path, "{\"Opacity\":25}");
 
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 config.Opacity = 73;
                 Assert.True(config.TrySave());
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal(73, reloaded.Config.Opacity);
             }
@@ -572,7 +662,7 @@ namespace NowPlaying.Tests
                 const string corrupt = "{\"SpotifyClientId\":\"client\",\"Opacity\":";
                 File.WriteAllText(path, corrupt);
 
-                ConfigLoadResult failed = AppConfig.LoadWithResult(path);
+                ConfigLoadResult failed = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Failed, failed.Status);
                 string backupPath = failed.BackupPath;
                 Assert.True(File.Exists(backupPath));
@@ -580,7 +670,7 @@ namespace NowPlaying.Tests
                 failed.Config.Opacity = 73;
                 Assert.True(failed.Config.TrySave());
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal(73, reloaded.Config.Opacity);
                 Assert.Equal(corrupt, File.ReadAllText(backupPath));
@@ -594,7 +684,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path);
-                var config = new AppConfig { Opacity = 73 };
+                var config = new UserSettings { Opacity = 73 };
 
                 Assert.False(config.TrySave(path));
                 Assert.True(Directory.Exists(path));
@@ -615,7 +705,7 @@ namespace NowPlaying.Tests
                 File.WriteAllText(blocker, "not a directory");
                 string path = Path.Combine(blocker, "config.json");
 
-                Assert.False(new AppConfig().TrySave(path));
+                Assert.False(new UserSettings().TrySave(path));
                 Assert.Empty(Directory.GetFiles(temp.Path, "*.tmp"));
             }
         }
@@ -627,10 +717,10 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path + ".tmp");
-                var config = new AppConfig { Opacity = 73 };
+                var config = new UserSettings { Opacity = 73 };
 
                 Assert.True(config.TrySave(path));
-                ConfigLoadResult result = AppConfig.LoadWithResult(path);
+                ConfigLoadResult result = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, result.Status);
                 Assert.Equal(73, result.Config.Opacity);
                 Assert.Empty(Directory.GetFiles(temp.Path, "*.tmp"));
@@ -643,15 +733,15 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                var first = new AppConfig { Opacity = 25 };
-                var second = new AppConfig { Opacity = 75 };
+                var first = new UserSettings { Opacity = 25 };
+                var second = new UserSettings { Opacity = 75 };
 
                 bool[] results = await Task.WhenAll(
                     Task.Run(() => first.TrySave(path)),
                     Task.Run(() => second.TrySave(path)));
 
                 Assert.All(results, result => Assert.True(result));
-                ConfigLoadResult final = AppConfig.LoadWithResult(path);
+                ConfigLoadResult final = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, final.Status);
                 Assert.InRange(final.Config.Opacity, 25, 75);
                 Assert.Empty(Directory.GetFiles(temp.Path, "*.tmp"));

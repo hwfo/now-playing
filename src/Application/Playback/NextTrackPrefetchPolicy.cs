@@ -1,4 +1,5 @@
 using System;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Application.Playback
 {
@@ -7,7 +8,7 @@ namespace NowPlaying.Application.Playback
     // cannot repeat the request every five or ten seconds.
     internal static class NextTrackPrefetchPolicy
     {
-        internal const double PrefetchWindowMs = 20000;
+        internal static double PrefetchWindowMs => RuntimeOptions.Defaults.Playback.PrefetchWindowMs;
 
         internal static bool ShouldPrefetch(bool useApi, bool isPlaying, double durationMs,
             double progress, string currentKey, string lastPrefetchKey)

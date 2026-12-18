@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Serilog;
 using Serilog.Events;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Infrastructure.Diagnostics
 {
@@ -15,11 +16,11 @@ namespace NowPlaying.Infrastructure.Diagnostics
     {
         // Polls run as often as once a second; one identical warning per minute keeps first
         // occurrences and real state transitions while removing poll-cadence spam.
-        internal static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(1);
+        internal static TimeSpan DefaultInterval => RuntimeOptions.Defaults.Logging.ThrottleInterval;
 
         // Bounds memory if a failure path produces many distinct keys (for example exception
         // messages containing dynamic data). The oldest tracking entry is evicted first.
-        internal const int MaxTrackedKeys = 64;
+        internal static int MaxTrackedKeys => RuntimeOptions.Defaults.Logging.MaxTrackedKeys;
 
         private readonly object _sync = new object();
         private readonly Dictionary<string, DateTime> _lastLoggedUtc =

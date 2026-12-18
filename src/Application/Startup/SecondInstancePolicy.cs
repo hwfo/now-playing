@@ -1,10 +1,12 @@
+using NowPlaying.Properties;
+
 namespace NowPlaying.Application.Startup
 {
     internal static class SecondInstancePolicy
     {
-        internal const int RetryDelayMs = 100;
-        internal const int MaxRetries = 50;
-        internal const int SignalTakeoverGraceMs = 1500;
+        internal static int RetryDelayMs => RuntimeOptions.Defaults.Startup.RetryDelayMs;
+        internal static int MaxRetries => RuntimeOptions.Defaults.Startup.MaxRetries;
+        internal static int SignalTakeoverGraceMs => RuntimeOptions.Defaults.Startup.SignalTakeoverGraceMs;
 
         internal static int RetryWindowMs => RetryDelayMs * MaxRetries;
 

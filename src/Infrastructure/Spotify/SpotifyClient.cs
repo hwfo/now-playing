@@ -28,20 +28,20 @@ namespace NowPlaying.Infrastructure.Spotify
         internal const string RedirectUri = "http://127.0.0.1:8765/callback";
         // Runaway guard for a broken or looping playlist "next" link (50 per page). Normal
         // listings follow every page; exceeding this fails the listing rather than truncating it.
-        internal const int MaxPlaylistPages = 100;
+        internal static int MaxPlaylistPages => RuntimeOptions.Defaults.Spotify.MaxPlaylistPages;
         // Membership reads are capped at 400 pages x 50 items = 20,000 items. Reaching the cap
         // returns a truncated result (Complete=false) instead of silently marking partial
         // membership complete.
-        internal const int MaxPlaylistItemsPages = 400;
-        internal const int PlaylistItemsPageSize = 50;
+        internal static int MaxPlaylistItemsPages => RuntimeOptions.Defaults.Spotify.MaxPlaylistItemsPages;
+        internal static int PlaylistItemsPageSize => RuntimeOptions.Defaults.Spotify.PlaylistItemsPageSize;
         // Cover downloads are capped at 8 MiB (same order as the media-session thumbnail cap) and
         // may follow at most three validated HTTPS redirects.
-        internal const int MaxCoverBytes = 8 * 1024 * 1024;
-        internal const int MaxCoverRedirects = 3;
+        internal static int MaxCoverBytes => RuntimeOptions.Defaults.Spotify.MaxCoverBytes;
+        internal static int MaxCoverRedirects => RuntimeOptions.Defaults.Spotify.MaxCoverRedirects;
         // Search matching requires a strong combined title/artist/duration/album score; exact
         // titles outrank recognized annotation variants. See EvaluateTrackMatch.
-        internal const int MatchScoreThreshold = 115;
-        internal const int MaxTrackDurationDifferenceMs = 5000;
+        internal static int MatchScoreThreshold => RuntimeOptions.Defaults.Spotify.MatchScoreThreshold;
+        internal static int MaxTrackDurationDifferenceMs => RuntimeOptions.Defaults.Spotify.MaxTrackDurationDifferenceMs;
         private const string AuthorizeEndpoint = "https://accounts.spotify.com/authorize";
         private const string TokenEndpoint = "https://accounts.spotify.com/api/token";
         private const string ApiEndpoint = "https://api.spotify.com/v1";
@@ -59,18 +59,18 @@ namespace NowPlaying.Infrastructure.Spotify
         // Loopback callback limits. The overall timeout covers accepting, reading and validating;
         // the per-connection timeout bounds one idle or slow client. Tests call
         // WaitForCallbackAsync directly with short values instead of waiting for production ones.
-        internal static readonly TimeSpan OAuthCallbackTimeout = TimeSpan.FromMinutes(3);
-        internal static readonly TimeSpan OAuthConnectionTimeout = TimeSpan.FromSeconds(5);
-        internal const int MaxCallbackRequestLineLength = 8 * 1024;
-        internal const int MaxCallbackHeaderBytes = 16 * 1024;
-        internal const int MaxCallbackHeaderCount = 100;
+        internal static TimeSpan OAuthCallbackTimeout => RuntimeOptions.Defaults.Spotify.OAuthCallbackTimeout;
+        internal static TimeSpan OAuthConnectionTimeout => RuntimeOptions.Defaults.Spotify.OAuthConnectionTimeout;
+        internal static int MaxCallbackRequestLineLength => RuntimeOptions.Defaults.Spotify.MaxCallbackRequestLineLength;
+        internal static int MaxCallbackHeaderBytes => RuntimeOptions.Defaults.Spotify.MaxCallbackHeaderBytes;
+        internal static int MaxCallbackHeaderCount => RuntimeOptions.Defaults.Spotify.MaxCallbackHeaderCount;
 
         // Retry-After is authoritative: short values are honored as sent and long values are only
         // capped at one hour so a hostile or buggy server cannot stall the app indefinitely. When
         // the header is absent the delay doubles from 60 s up to the same one-hour cap. The same
         // rules apply to Web API 429s and token-endpoint 429/5xx backoff.
-        internal const int InitialRateLimitBackoffSeconds = 60;
-        internal const int MaxRateLimitBackoffSeconds = 3600;
+        internal static int InitialRateLimitBackoffSeconds => RuntimeOptions.Defaults.Spotify.InitialRateLimitBackoffSeconds;
+        internal static int MaxRateLimitBackoffSeconds => RuntimeOptions.Defaults.Spotify.MaxRateLimitBackoffSeconds;
 
         private const string CallbackHtmlContentType = "text/html; charset=utf-8";
         private const string CallbackTextContentType = "text/plain; charset=utf-8";
@@ -108,7 +108,7 @@ namespace NowPlaying.Infrastructure.Spotify
             "playlist-modify-private"
         };
 
-        private readonly AppConfig _config;
+        private readonly UserSettings _config;
         private readonly MediaCache _cache;
         private readonly HttpClient _http;
         private readonly LogThrottle _warnings = new LogThrottle();
@@ -144,7 +144,7 @@ namespace NowPlaying.Infrastructure.Spotify
         private volatile string _reconnectReason;
 
         // Production constructor. Creates and owns its own handler and HttpClient.
-        public SpotifyClient(AppConfig config, MediaCache cache = null)
+        public SpotifyClient(UserSettings config, MediaCache cache = null)
             : this(config, cache, CreateDefaultHandler(), TimeProvider.System, disposeHandler: true)
         {
         }
@@ -166,13 +166,13 @@ namespace NowPlaying.Infrastructure.Spotify
         // client disposes its HttpClient and semaphore, but never the injected handler.
         // `timeProvider` defaults to TimeProvider.System (real UTC). Endpoints, timeout (15 s),
         // headers and retry behavior are identical to the public constructor.
-        internal SpotifyClient(AppConfig config, MediaCache cache, HttpMessageHandler handler,
+        internal SpotifyClient(UserSettings config, MediaCache cache, HttpMessageHandler handler,
             TimeProvider timeProvider = null)
             : this(config, cache, handler, timeProvider ?? TimeProvider.System, disposeHandler: false)
         {
         }
 
-        private SpotifyClient(AppConfig config, MediaCache cache, HttpMessageHandler handler,
+        private SpotifyClient(UserSettings config, MediaCache cache, HttpMessageHandler handler,
             TimeProvider timeProvider, bool disposeHandler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
@@ -1139,7 +1139,7 @@ namespace NowPlaying.Infrastructure.Spotify
 
             try
             {
-                const int pageSize = PlaylistItemsPageSize;
+                int pageSize = PlaylistItemsPageSize;
                 var ids = new HashSet<string>(StringComparer.Ordinal);
                 var recordingCodes = new Dictionary<string, string>(StringComparer.Ordinal);
                 var scanState = new PlaylistItemsScanState { UseUnfiltered = _playlistItemsUnfiltered };

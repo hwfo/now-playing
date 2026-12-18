@@ -1,3 +1,5 @@
+using NowPlaying.Properties;
+
 namespace NowPlaying.Application.Playback
 {
     // The Spotify Web API is rate limited, so that source keeps the conservative poll: 5 s
@@ -6,11 +8,11 @@ namespace NowPlaying.Application.Playback
     // instead of dropping an event, so a change always shows up without waiting for the timer.
     internal static class PollPolicy
     {
-        internal const int ApiVisibleIntervalMs = 5000;
-        internal const int ApiHiddenIntervalMs = 10000;
-        internal const int LocalVisibleIntervalMs = 1000;
-        internal const int LocalHiddenIntervalMs = 5000;
-        internal const double ApiEventThrottleMs = 1000;
+        internal static int ApiVisibleIntervalMs => RuntimeOptions.Defaults.Playback.ApiVisibleIntervalMs;
+        internal static int ApiHiddenIntervalMs => RuntimeOptions.Defaults.Playback.ApiHiddenIntervalMs;
+        internal static int LocalVisibleIntervalMs => RuntimeOptions.Defaults.Playback.LocalVisibleIntervalMs;
+        internal static int LocalHiddenIntervalMs => RuntimeOptions.Defaults.Playback.LocalHiddenIntervalMs;
+        internal static double ApiEventThrottleMs => RuntimeOptions.Defaults.Playback.ApiEventThrottleMs;
 
         internal static int IntervalMs(bool useApi, bool cardVisible)
         {
