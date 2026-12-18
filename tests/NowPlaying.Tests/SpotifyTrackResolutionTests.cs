@@ -38,10 +38,6 @@ namespace NowPlaying.Tests
             "\"duration_ms\":200000,\"artists\":[{\"name\":\"Other Artist\"}]," +
             "\"album\":{\"name\":\"Other Album\",\"images\":[]}}}";
 
-        private const string SearchJson =
-            "{\"tracks\":{\"items\":[{\"id\":\"track-999\",\"name\":\"Song\",\"duration_ms\":200000," +
-            "\"artists\":[{\"name\":\"Artist\"}]}]}}";
-
         private static AppConfig ConnectedConfig()
         {
             var config = new AppConfig
@@ -176,6 +172,57 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public async Task RecordingReleases_ChecksLikedSongsForTheSavedReleaseOfTheSameRecording()
+        {
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(TokenJson)
+                .EnqueueJson("""
+                    {"tracks":{"items":[
+                        {"id":"other-recording","name":"Song","external_ids":{"isrc":"FRABC0400002"}},
+                        {"id":"saved-release","name":"Song","external_ids":{"isrc":"FRABC0400001"}},
+                        {"id":"playing-release","name":"Song","external_ids":{"isrc":"FRABC0400001"}}
+                    ]}}
+                    """)
+                .EnqueueJson("[false,true]");
+            using var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock());
+
+            string[] releases = await client.GetRecordingReleasesAsync("playing-release", "FRABC0400001");
+            var result = await client.ReadSavedReleaseAsync(releases);
+
+            Assert.Equal(new[] { "playing-release", "saved-release" }, releases);
+            Assert.Equal((true, "saved-release"), result);
+            Assert.EndsWith("/search?type=track&limit=10&q=isrc%3AFRABC0400001", handler.Requests[1].Url);
+            Assert.EndsWith("/me/library/contains?uris=spotify%3Atrack%3Aplaying-release,spotify%3Atrack%3Asaved-release",
+                handler.Requests[2].Url);
+        }
+
+        [Fact]
+        public async Task GetRecordingCodeAsync_ReturnsTheCodeWithoutSearchingTheCatalog()
+        {
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(TokenJson)
+                .EnqueueJson("""{"external_ids":{"isrc":"frabc0400001"}}""");
+            using var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock());
+
+            string code = await client.GetRecordingCodeAsync("playing-release");
+
+            Assert.Equal("FRABC0400001", code);
+            Assert.Equal(2, handler.Requests.Count);
+            Assert.EndsWith("/tracks/playing-release", handler.Requests[1].Url);
+        }
+
+        [Fact]
+        public async Task ReadSavedReleaseAsync_PrefersThePlayingIdWhenBothReleasesAreSaved()
+        {
+            var handler = new StubHttpMessageHandler().EnqueueJson(TokenJson).EnqueueJson("[true,true]");
+            using var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock());
+
+            var result = await client.ReadSavedReleaseAsync(new[] { "playing-release", "alternate-release" });
+
+            Assert.Equal((true, "playing-release"), result);
+        }
+
+        [Fact]
         public async Task FindTrackIdAsync_LocalTrackUsesTheMatchedPlaybacksReleaseYear()
         {
             var handler = new StubHttpMessageHandler()
@@ -193,56 +240,55 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public async Task FindTrackIdAsync_LocalTrackWithACachedIdDoesNotFetch()
+        public async Task FindTrackIdAsync_LocalTrackDoesNotTrustAnIdUnconfirmedByCurrentPlayback()
         {
-            var handler = new StubHttpMessageHandler();
+            var handler = new StubHttpMessageHandler().EnqueueJson(TokenJson).Enqueue(HttpStatusCode.NoContent);
             TrackInfo card = LocalTrack();
             card.SpotifyId = "track-123";
 
             using (var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock()))
             {
-                Assert.Equal("track-123", await client.FindTrackIdAsync(card));
+                Assert.Null(await client.FindTrackIdAsync(card));
             }
 
-            Assert.Empty(handler.Requests);
+            Assert.Equal(2, handler.Requests.Count);
         }
 
         [Fact]
-        public async Task FindTrackIdAsync_LocalTrackFallsBackToSearchWhenPlaybackIsEmpty()
+        public async Task FindTrackIdAsync_LocalTrackStaysUnknownWhenPlaybackIsEmpty()
         {
             var handler = new StubHttpMessageHandler()
                 .EnqueueJson(TokenJson)
-                .Enqueue(HttpStatusCode.NoContent)
-                .EnqueueJson(SearchJson);
+                .Enqueue(HttpStatusCode.NoContent);
 
             using (var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock()))
             {
-                Assert.Equal("track-999", await client.FindTrackIdAsync(LocalTrack()));
+                Assert.Null(await client.FindTrackIdAsync(LocalTrack()));
             }
 
             IReadOnlyList<RecordedRequest> requests = handler.Requests;
-            Assert.Equal(3, requests.Count);
+            Assert.Equal(2, requests.Count);
             Assert.Equal("https://api.spotify.com/v1/me/player?additional_types=track,episode", requests[1].Url);
-            Assert.StartsWith("https://api.spotify.com/v1/search?type=track", requests[2].Url);
-            Assert.DoesNotContain(requests, request => request.Url.Contains("i.scdn.co"));
         }
 
         [Fact]
-        public async Task FindTrackIdAsync_LocalTrackIgnoresADifferentApiTrackAndSearches()
+        public async Task FindTrackIdAsync_LocalTrackWaitsUntilSpotifyReportsTheSameTrack()
         {
             var handler = new StubHttpMessageHandler()
                 .EnqueueJson(TokenJson)
                 .EnqueueJson(OtherTrackPlaybackJson)
-                .EnqueueJson(SearchJson);
+                .EnqueueJson(TrackPlaybackJson);
 
             using (var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock()))
             {
-                Assert.Equal("track-999", await client.FindTrackIdAsync(LocalTrack()));
+                TrackInfo card = LocalTrack();
+                Assert.Null(await client.FindTrackIdAsync(card));
+                Assert.Equal("track-123", await client.FindTrackIdAsync(card));
             }
 
             IReadOnlyList<RecordedRequest> requests = handler.Requests;
             Assert.Equal(3, requests.Count);
-            Assert.StartsWith("https://api.spotify.com/v1/search?type=track", requests[2].Url);
+            Assert.Equal(requests[1].Url, requests[2].Url);
         }
 
         [Fact]

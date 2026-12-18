@@ -58,7 +58,7 @@ namespace NowPlaying.Infrastructure.Storage
             get { return Path.Combine(AppConfig.DirectoryPath, "playlist-membership.json"); }
         }
 
-        public bool HasCompleteData(string playlistId, string snapshotId)
+        public bool HasCompleteData(string playlistId, string snapshotId, bool requireRecordingCodes = false)
         {
             // Without a snapshot id there is no way to know whether the cached tracks are still
             // current, so a list from an older build must not suppress the first re-read.
@@ -67,6 +67,7 @@ namespace NowPlaying.Infrastructure.Storage
             {
                 Entry entry;
                 if (!_entries.TryGetValue(playlistId, out entry) || !entry.Complete) return false;
+                if (requireRecordingCodes && entry.ReleasesByRecording == null) return false;
                 return string.Equals(entry.SnapshotId ?? string.Empty, snapshotId ?? string.Empty,
                     StringComparison.Ordinal);
             }
@@ -85,6 +86,12 @@ namespace NowPlaying.Infrastructure.Storage
         public Dictionary<string, PlaylistMembershipState> GetStates(
             IEnumerable<PlaylistInfo> playlists, string trackId)
         {
+            return GetStates(playlists, new[] { trackId });
+        }
+
+        public Dictionary<string, PlaylistMembershipState> GetStates(
+            IEnumerable<PlaylistInfo> playlists, IReadOnlyList<string> trackIds, string recordingCode = null)
+        {
             var states = new Dictionary<string, PlaylistMembershipState>(StringComparer.Ordinal);
             if (playlists == null) return states;
 
@@ -93,11 +100,77 @@ namespace NowPlaying.Infrastructure.Storage
                 foreach (PlaylistInfo playlist in playlists)
                 {
                     if (playlist == null || string.IsNullOrEmpty(playlist.Id)) continue;
-                    states[playlist.Id] = StateLocked(playlist.Id, playlist.SnapshotId, trackId);
+                    states[playlist.Id] = RecordingStateLocked(playlist, trackIds, recordingCode).State;
                 }
             }
 
             return states;
+        }
+
+        public (PlaylistMembershipState State, string TrackId) GetRecordingState(
+            PlaylistInfo playlist, IReadOnlyList<string> trackIds, string recordingCode = null)
+        {
+            lock (_sync)
+            {
+                return RecordingStateLocked(playlist, trackIds, recordingCode);
+            }
+        }
+
+        private (PlaylistMembershipState State, string TrackId) RecordingStateLocked(
+            PlaylistInfo playlist, IReadOnlyList<string> trackIds, string recordingCode)
+        {
+            if (trackIds.Count > 0 &&
+                StateLocked(playlist.Id, playlist.SnapshotId, trackIds[0]) == PlaylistMembershipState.KnownContains)
+            {
+                return (PlaylistMembershipState.KnownContains, trackIds[0]);
+            }
+
+            bool unknown = false;
+            if (!string.IsNullOrEmpty(recordingCode) &&
+                _entries.TryGetValue(playlist.Id, out Entry entry))
+            {
+                unknown = entry.ReleasesByRecording == null;
+                if (entry.ReleasesByRecording?.TryGetValue(recordingCode, out var savedReleases) == true)
+                {
+                    foreach (string id in savedReleases)
+                    {
+                        if (StateLocked(playlist.Id, playlist.SnapshotId, id) == PlaylistMembershipState.KnownContains)
+                        {
+                            return (PlaylistMembershipState.KnownContains, id);
+                        }
+                    }
+                }
+            }
+
+            foreach (string trackId in trackIds)
+            {
+                PlaylistMembershipState state = StateLocked(playlist.Id, playlist.SnapshotId, trackId);
+                if (state == PlaylistMembershipState.KnownContains) return (state, trackId);
+                unknown |= state == PlaylistMembershipState.Unknown;
+            }
+            return (unknown ? PlaylistMembershipState.Unknown : PlaylistMembershipState.KnownNotContains, null);
+        }
+
+        public HashSet<string> GetRecordingTrackIds(IEnumerable<PlaylistInfo> playlists, string recordingCode)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            if (string.IsNullOrEmpty(recordingCode)) return ids;
+            lock (_sync)
+            {
+                foreach (PlaylistInfo playlist in playlists)
+                {
+                    if (!_entries.TryGetValue(playlist.Id, out Entry entry) ||
+                        entry.ReleasesByRecording?.TryGetValue(recordingCode, out var releases) != true) continue;
+                    foreach (string id in releases)
+                    {
+                        if (StateLocked(playlist.Id, playlist.SnapshotId, id) == PlaylistMembershipState.KnownContains)
+                        {
+                            ids.Add(id);
+                        }
+                    }
+                }
+            }
+            return ids;
         }
 
         // Only playlists from the card's cached list are considered, so a stale entry for a
@@ -161,19 +234,20 @@ namespace NowPlaying.Infrastructure.Storage
         public bool Update(string playlistId, string snapshotId, IEnumerable<string> trackIds,
             long expectedGeneration, bool persist)
         {
-            return UpdateCore(playlistId, snapshotId, trackIds, expectedGeneration, null, persist);
+            return UpdateCore(playlistId, snapshotId, trackIds, expectedGeneration, null, persist, null);
         }
 
         // Epoch-checked overload used by account-scoped scans: after Clear bumps the epoch, a read
         // that began for the previous account is rejected even for a playlist with no prior entry.
         public bool Update(string playlistId, string snapshotId, IEnumerable<string> trackIds,
-            long expectedGeneration, long expectedEpoch, bool persist = true)
+            long expectedGeneration, long expectedEpoch, bool persist = true,
+            IReadOnlyDictionary<string, string> recordingCodes = null)
         {
-            return UpdateCore(playlistId, snapshotId, trackIds, expectedGeneration, expectedEpoch, persist);
+            return UpdateCore(playlistId, snapshotId, trackIds, expectedGeneration, expectedEpoch, persist, recordingCodes);
         }
 
         private bool UpdateCore(string playlistId, string snapshotId, IEnumerable<string> trackIds,
-            long expectedGeneration, long? expectedEpoch, bool persist)
+            long expectedGeneration, long? expectedEpoch, bool persist, IReadOnlyDictionary<string, string> recordingCodes)
         {
             if (string.IsNullOrEmpty(playlistId)) return false;
 
@@ -220,13 +294,38 @@ namespace NowPlaying.Infrastructure.Storage
                     }
                 }
 
+                entry.SnapshotId = snapshotId ?? string.Empty;
+                entry.TrackIds = incoming;
+                if (recordingCodes != null)
+                {
+                    var releases = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+                    foreach (var pair in recordingCodes)
+                    {
+                        if (incoming.Contains(pair.Key)) AddRelease(releases, pair.Value, pair.Key);
+                    }
+                    if (entry.ReleasesByRecording != null && entry.Overlay.Count > 0)
+                    {
+                        foreach (var pair in entry.ReleasesByRecording)
+                        {
+                            foreach (string id in pair.Value)
+                            {
+                                if (entry.Overlay.TryGetValue(id, out bool present) && present && !recordingCodes.ContainsKey(id))
+                                {
+                                    AddRelease(releases, pair.Key, id);
+                                }
+                            }
+                        }
+                    }
+                    entry.ReleasesByRecording = releases;
+                }
+                else
+                {
+                    entry.ReleasesByRecording = null;
+                }
                 if (confirmed != null)
                 {
                     foreach (string trackId in confirmed) entry.Overlay.Remove(trackId);
                 }
-
-                entry.SnapshotId = snapshotId ?? string.Empty;
-                entry.TrackIds = incoming;
                 entry.Complete = !overlayRemaining && canComplete;
                 entry.Generation = expectedGeneration + 1;
             }
@@ -267,7 +366,7 @@ namespace NowPlaying.Infrastructure.Storage
         // list has been read again. The entry stays incomplete so a later read still fills it.
         // snapshotId is the snapshot_id returned by the add (or the playlist list's snapshot at
         // click time); an empty value means the snapshot is unknown and must be re-read.
-        public void AddTrack(string playlistId, string trackId, string snapshotId = null)
+        public void AddTrack(string playlistId, string trackId, string snapshotId = null, string recordingCode = null)
         {
             if (string.IsNullOrEmpty(playlistId) || string.IsNullOrEmpty(trackId)) return;
 
@@ -282,6 +381,11 @@ namespace NowPlaying.Infrastructure.Storage
 
                 entry.Overlay[trackId] = true;
                 entry.TrackIds.Add(trackId);
+                if (!string.IsNullOrEmpty(recordingCode))
+                {
+                    entry.ReleasesByRecording ??= new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+                    AddRelease(entry.ReleasesByRecording, recordingCode, trackId);
+                }
                 entry.SnapshotId = snapshotId ?? string.Empty;
                 entry.Complete = false;
                 entry.Generation++;
@@ -308,6 +412,15 @@ namespace NowPlaying.Infrastructure.Storage
                 if (!knownPresent) return;
 
                 entry.TrackIds.Remove(trackId);
+                if (entry.ReleasesByRecording != null)
+                {
+                    foreach (var pair in entry.ReleasesByRecording)
+                    {
+                        if (!pair.Value.Remove(trackId)) continue;
+                        if (pair.Value.Count == 0) entry.ReleasesByRecording.Remove(pair.Key);
+                        break;
+                    }
+                }
                 entry.Overlay[trackId] = false;
                 entry.SnapshotId = snapshotId ?? string.Empty;
                 entry.Complete = false;
@@ -315,6 +428,17 @@ namespace NowPlaying.Infrastructure.Storage
             }
 
             Save();
+        }
+
+        private static void AddRelease(Dictionary<string, HashSet<string>> releases, string recordingCode, string trackId)
+        {
+            if (string.IsNullOrEmpty(recordingCode)) return;
+            if (!releases.TryGetValue(recordingCode, out var ids))
+            {
+                ids = new HashSet<string>(StringComparer.Ordinal);
+                releases.Add(recordingCode, ids);
+            }
+            ids.Add(trackId);
         }
 
         public void Prune(IEnumerable<string> playlistIds)
@@ -456,10 +580,20 @@ namespace NowPlaying.Infrastructure.Storage
                         }
                     }
                     entry.Overlay = overlay;
+                    if (entry.ReleasesByRecording != null)
+                    {
+                        foreach (string code in entry.ReleasesByRecording.Keys.ToList())
+                        {
+                            HashSet<string> ids = entry.ReleasesByRecording[code];
+                            ids?.IntersectWith(entry.TrackIds);
+                            if (ids == null || ids.Count == 0) entry.ReleasesByRecording.Remove(code);
+                        }
+                    }
 
                     // Older builds stored a local add only as an incomplete track set with no
                     // overlay. Treat those ids as known additions so an upgrade keeps the check.
-                    if (!entry.Complete && entry.Overlay.Count == 0 && entry.TrackIds.Count > 0)
+                    if (entry.ReleasesByRecording == null &&
+                        !entry.Complete && entry.Overlay.Count == 0 && entry.TrackIds.Count > 0)
                     {
                         foreach (string trackId in entry.TrackIds) entry.Overlay[trackId] = true;
                     }

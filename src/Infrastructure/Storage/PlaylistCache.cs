@@ -14,7 +14,7 @@ namespace NowPlaying.Infrastructure.Storage
     // file next to the settings and refreshed only when it is stale or when the menu asks.
     internal sealed partial class PlaylistCache
     {
-        internal const int MaxAgeMinutes = 60;
+        internal const int MaxAgeMinutes = 1;
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {

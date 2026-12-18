@@ -11,6 +11,9 @@ namespace NowPlaying.Presentation.Tray
         // an id; a null/failed check leaves the state unknown so a later check is allowed.
         internal sealed class LikeStateTracker
         {
+            private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(1);
+            private readonly TimeProvider _clock;
+            private DateTimeOffset _lastConfirmedUtc;
             private long _generation;
             private string _key = string.Empty;
             private string _spotifyId = string.Empty;
@@ -24,6 +27,11 @@ namespace NowPlaying.Presentation.Tray
             private string _busyId = string.Empty;
             private bool _pendingRecheck;
             private long _activeCheckGeneration;
+
+            public LikeStateTracker(TimeProvider clock = null)
+            {
+                _clock = clock ?? TimeProvider.System;
+            }
 
             public long Generation { get { return _generation; } }
             public string Key { get { return _key; } }
@@ -53,11 +61,17 @@ namespace NowPlaying.Presentation.Tray
             public bool SetTarget(LikeTarget target)
             {
                 if (target == null) target = new LikeTarget(string.Empty, string.Empty, false, false);
-                bool identityChanged =
-                    !string.Equals(_key, target.Key, StringComparison.Ordinal) ||
-                    !string.Equals(_spotifyId, target.SpotifyId, StringComparison.Ordinal);
+                bool keyChanged = !string.Equals(_key, target.Key, StringComparison.Ordinal);
+                bool idChanged = !string.Equals(_spotifyId, target.SpotifyId, StringComparison.Ordinal);
                 bool accessChanged = _actionable != target.Actionable || _readable != target.Readable;
-                if (!identityChanged && !accessChanged) return false;
+                if (!keyChanged && !idChanged && !accessChanged) return false;
+                if (!keyChanged && !accessChanged && _busy && _generation == _busyGeneration &&
+                    string.IsNullOrEmpty(_spotifyId) && !string.IsNullOrEmpty(target.SpotifyId))
+                {
+                    _spotifyId = target.SpotifyId;
+                    _busyId = target.SpotifyId;
+                    return false;
+                }
 
                 _generation++;
                 _key = target.Key;
@@ -84,7 +98,7 @@ namespace NowPlaying.Presentation.Tray
 
             // Starts a check only when one is needed. While a toggle is busy, checks are deferred
             // and one recheck is queued instead of running against the state being mutated.
-            public LikeCheckTicket BeginCheck(bool force)
+            public LikeCheckTicket BeginCheck(bool force, bool refreshKnown = false)
             {
                 if (!Eligible)
                 {
@@ -103,7 +117,8 @@ namespace NowPlaying.Presentation.Tray
                 }
                 if (!force && !_pendingRecheck)
                 {
-                    if (_knownSaved.HasValue) return null;
+                    if (_knownSaved.HasValue &&
+                        (!refreshKnown || _clock.GetUtcNow() - _lastConfirmedUtc < RefreshInterval)) return null;
                     if (CheckInFlight) return null;
                 }
 
@@ -149,6 +164,7 @@ namespace NowPlaying.Presentation.Tray
 
                 _knownSaved = saved;
                 _knownId = ticket.SpotifyId;
+                _lastConfirmedUtc = _clock.GetUtcNow();
                 return LikeCheckApply.Known;
             }
 
@@ -241,6 +257,7 @@ namespace NowPlaying.Presentation.Tray
                 {
                     _knownSaved = add;
                     _knownId = ticket.SpotifyId;
+                    _lastConfirmedUtc = _clock.GetUtcNow();
                     applied = true;
                 }
 

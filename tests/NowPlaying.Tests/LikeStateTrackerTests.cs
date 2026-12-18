@@ -6,10 +6,8 @@ using NowPlaying.Models;
 namespace NowPlaying.Tests
 {
     /// <summary>
-    /// Pure race tests for task 016. TrayAppContext owns the real tray/UI and API clients, so the
-    /// generation-guarded like state machine (<see cref="TrayAppContext.LikeStateTracker"/>) and
-    /// the first-click add/remove decision are exercised directly. No Spotify, UI, desktop,
-    /// registry or real settings file is involved.
+    /// Covers refresh timing and race guards for the Liked Songs state machine using a fake clock.
+    /// Spotify's library requests and the card's rendering are covered separately.
     /// </summary>
     public sealed class LikeStateTrackerTests
     {
@@ -32,7 +30,7 @@ namespace NowPlaying.Tests
         [InlineData(null, false, 0)] // unknown + confirmed not saved: add
         [InlineData(null, true, 2)] // unknown + already saved: reflect saved, do not remove
         [InlineData(false, null, 0)]
-        [InlineData(false, true, 0)]
+        [InlineData(false, true, 2)]
         [InlineData(true, null, 1)]
         [InlineData(true, true, 1)]
         public void PlanLikeToggle_FirstClickOnUnknownNeverRemovesOrFlipsSaved(
@@ -71,6 +69,39 @@ namespace NowPlaying.Tests
             LikeCheckTicket second = tracker.BeginCheck(false);
             Assert.NotNull(second);
             Assert.NotEqual(first.Generation, second.Generation);
+        }
+
+        [Fact]
+        public void VisibleCard_RechecksLikedSongsAfterOneMinuteWithoutChangingTracks()
+        {
+            var clock = new StubTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            var tracker = new TrayAppContext.LikeStateTracker(clock);
+            tracker.SetTarget(Target());
+            tracker.ApplyCheckResult(tracker.BeginCheck(false), false);
+
+            clock.Advance(TimeSpan.FromSeconds(59));
+            Assert.Null(tracker.BeginCheck(false, refreshKnown: true));
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Null(tracker.BeginCheck(false));
+            LikeCheckTicket refresh = Assert.IsType<LikeCheckTicket>(tracker.BeginCheck(false, refreshKnown: true));
+            Assert.Null(tracker.BeginCheck(false, refreshKnown: true));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(refresh, true));
+            Assert.True(tracker.KnownSaved);
+        }
+
+        [Fact]
+        public void LocalLikeToggle_UsesTheTrackIdLearnedWhileResolving()
+        {
+            TrayAppContext.LikeStateTracker tracker = NewTracker("local|Song", string.Empty);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
+
+            tracker.SetTarget(Target("local|Song", "track-9"));
+
+            Assert.False(tracker.BindToggleTrackId(toggle, "different-release"));
+            Assert.True(tracker.BindToggleTrackId(toggle, "track-9"));
+            Assert.True(tracker.CompleteToggle(toggle, accepted: true, add: true).Applied);
+            Assert.Equal("track-9", tracker.KnownSpotifyId);
         }
 
         [Fact]
@@ -398,12 +429,11 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void LocalResolutionThatChangesTheTarget_InvalidatesTheInFlightToggle()
+        public void DifferentResolvedId_InvalidatesTheInFlightToggle()
         {
-            TrayAppContext.LikeStateTracker tracker = NewTracker("local|Song", string.Empty);
+            TrayAppContext.LikeStateTracker tracker = NewTracker("local|Song", "track-1");
             LikeToggleTicket toggle = tracker.BeginToggle(null);
 
-            // The resolve path registers the newly learned id while the toggle is still in flight.
             Assert.True(tracker.SetTarget(Target("local|Song", "track-9")));
             Assert.True(tracker.Busy);
             Assert.False(tracker.BindToggleTrackId(toggle, "track-9"));

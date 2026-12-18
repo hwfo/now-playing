@@ -10,6 +10,7 @@ namespace NowPlaying.Infrastructure.Spotify
             public int ItemCount { get; set; }
             public bool InvalidRows { get; set; }
             public List<string> TrackIds { get; } = new List<string>();
+            public Dictionary<string, string> RecordingCodes { get; } = new Dictionary<string, string>();
         }
     }
 }

@@ -9,6 +9,10 @@ using NowPlaying.Infrastructure.Storage;
 
 namespace NowPlaying.Tests
 {
+    /// <summary>
+    /// Exercises playlist-list freshness and persistence using temporary files.
+    /// Playlist item membership and Spotify requests are covered separately.
+    /// </summary>
     public sealed class PlaylistCacheTests
     {
         private static PlaylistInfo Playlist(string id, string name)
@@ -76,15 +80,16 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void IsFresh_ExpiresAfterTheMaxAge()
+        public void IsFresh_RequiresAPlaylistListRefreshAfterOneMinute()
         {
             using (var temp = new TempDirectory())
             {
                 var cache = new PlaylistCache(Path.Combine(temp.Path, "playlists.json"));
                 cache.Update(new List<PlaylistInfo> { Playlist("one", "One") });
 
-                Assert.True(cache.IsFresh(DateTime.UtcNow));
-                Assert.False(cache.IsFresh(DateTime.UtcNow.AddMinutes(PlaylistCache.MaxAgeMinutes + 1)));
+                DateTime now = DateTime.UtcNow;
+                Assert.True(cache.IsFresh(now));
+                Assert.False(cache.IsFresh(now.AddSeconds(61)));
             }
         }
 

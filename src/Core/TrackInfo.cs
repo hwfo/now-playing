@@ -24,6 +24,7 @@ namespace NowPlaying.Core
         public double Progress { get; set; }
         public double DurationMs { get; set; }
         public string SpotifyId { get; set; }
+        public string RecordingCode { get; set; }
         public string DeviceName { get; set; }
         public string CoverUrl { get; set; }
         public byte[] CoverBytes { get; set; }
@@ -57,9 +58,9 @@ namespace NowPlaying.Core
         }
 
         // A track is actionable only when Spotify can identify it: an API track with a usable id,
-        // or a local-session track (which has no id and is resolved through playback/search).
+        // or a local-session track (which has no id until Spotify confirms the playback).
         // API local files (is_local), episodes, ads and idless API items are deliberately not
-        // actionable; searching their title could like or add a different song.
+        // actionable.
         public bool SupportsLibraryActions
         {
             get

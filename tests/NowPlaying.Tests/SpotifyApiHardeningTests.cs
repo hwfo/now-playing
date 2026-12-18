@@ -74,6 +74,31 @@ namespace NowPlaying.Tests
             return response;
         }
 
+        [Fact]
+        public async Task GetPlaylistTrackIdsAsync_CollectsRecordingCodesFromBothRowShapes()
+        {
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(TokenJson)
+                .EnqueueJson("""
+                    {"total":4,"items":[
+                        {"item":{"id":"current","type":"track","external_ids":{"isrc":"frabc0400001"}}},
+                        {"track":{"id":"older","type":"track","external_ids":{"isrc":"FRABC0400002"}}},
+                        {"item":{"id":"local","type":"track","is_local":true,"external_ids":{"isrc":"FRABC0400003"}}},
+                        {"item":{"id":"without-code","type":"track","external_ids":{"isrc":"invalid"}}}
+                    ]}
+                    """);
+            using var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock());
+
+            var result = await client.GetPlaylistTrackIdsAsync("playlist-1");
+
+            Assert.True(result.Complete);
+            Assert.Contains("without-code", result.TrackIds);
+            Assert.Equal(2, result.RecordingCodes.Count);
+            Assert.Equal("FRABC0400001", result.RecordingCodes["current"]);
+            Assert.Equal("FRABC0400002", result.RecordingCodes["older"]);
+            Assert.Contains("external_ids(isrc)", Uri.UnescapeDataString(handler.Requests[1].Url));
+        }
+
         private static HttpResponseMessage Bytes(byte[] bytes)
         {
             return new HttpResponseMessage(HttpStatusCode.OK)
