@@ -661,15 +661,12 @@ namespace NowPlaying
                             }
                             if (includeCover)
                             {
-                                if (_cache != null) _cache.TryEnrich(info);
+                                if (_cache != null) await _cache.TryEnrichAsync(info);
                                 if (!info.HasCover && !string.IsNullOrEmpty(info.CoverUrl))
                                 {
-                                    byte[] cached = _cache == null
-                                        ? null
-                                        : _cache.GetCover(info.Key, info.CoverUrl);
-                                    info.CoverBytes = cached ?? await GetCoverAsync(info.CoverUrl);
+                                    info.CoverBytes = await GetCoverAsync(info.CoverUrl);
                                 }
-                                if (_cache != null) _cache.Put(info);
+                                if (_cache != null) await _cache.PutAsync(info);
                             }
                             return info;
                         }
@@ -698,7 +695,7 @@ namespace NowPlaying
             {
                 // A replay of the same queue entry may already have its cover cached. Otherwise
                 // use the normal validated, size-capped download path.
-                _cache.TryEnrich(next);
+                await _cache.TryEnrichAsync(next);
                 if (!next.HasCover)
                 {
                     byte[] cover = await GetCoverAsync(next.CoverUrl);
@@ -706,7 +703,7 @@ namespace NowPlaying
                 }
             }
 
-            _cache.Put(next);
+            await _cache.PutAsync(next);
             return next;
         }
 

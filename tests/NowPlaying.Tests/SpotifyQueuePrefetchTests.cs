@@ -7,6 +7,10 @@ using Xunit;
 
 namespace NowPlaying.Tests
 {
+    /// <summary>
+    /// Covers queue parsing and prefetch using stub Spotify HTTP and a temporary media cache.
+    /// Artwork reconciliation is covered separately by MediaCacheTests.
+    /// </summary>
     public sealed class SpotifyQueuePrefetchTests
     {
         private const string TokenJson =
@@ -107,7 +111,7 @@ namespace NowPlaying.Tests
         {
             using (var temp = new TempDirectory())
             {
-                var cache = new MediaCache(temp.Path);
+                using var cache = new MediaCache(temp.Path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenJson)
                     .EnqueueJson(NextQueueJson)
@@ -135,7 +139,8 @@ namespace NowPlaying.Tests
 
                 // A fresh cache instance and client must find the preloaded data on disk, so the
                 // first playback poll needs only the API response and no cover download.
-                var restoredCache = new MediaCache(temp.Path);
+                cache.Dispose();
+                using var restoredCache = new MediaCache(temp.Path);
                 var playbackHandler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenJson)
                     .EnqueueJson(NextPlaybackJson());
@@ -153,7 +158,6 @@ namespace NowPlaying.Tests
                 }
 
                 Assert.Equal(2, playbackHandler.Requests.Count);
-                Assert.Equal(1, restoredCache.EntryCount);
             }
         }
 
@@ -162,7 +166,7 @@ namespace NowPlaying.Tests
         {
             using (var temp = new TempDirectory())
             {
-                var cache = new MediaCache(temp.Path);
+                using var cache = new MediaCache(temp.Path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenJson)
                     .EnqueueJson("{\"queue\":[]}");
@@ -173,7 +177,6 @@ namespace NowPlaying.Tests
                 }
 
                 Assert.Equal(2, handler.Requests.Count);
-                Assert.Equal(0, cache.EntryCount);
             }
         }
 
@@ -188,7 +191,7 @@ namespace NowPlaying.Tests
                     "\"artists\":[{\"name\":\"Artist\"}]," +
                     "\"album\":{\"name\":\"Album\",\"images\":[{\"url\":\"" +
                     "https://i.scdn.co/image/local\",\"width\":640}]}}]}";
-                var cache = new MediaCache(temp.Path);
+                using var cache = new MediaCache(temp.Path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenJson)
                     .EnqueueJson(json);
@@ -199,7 +202,9 @@ namespace NowPlaying.Tests
                 }
 
                 Assert.Equal(2, handler.Requests.Count);
-                Assert.Equal(0, cache.EntryCount);
+                TrackInfo local = SpotifyClient.ParseQueueNext(json);
+                Assert.NotNull(local);
+                Assert.False(await cache.TryEnrichAsync(local));
             }
         }
 
@@ -220,7 +225,7 @@ namespace NowPlaying.Tests
         {
             using (var temp = new TempDirectory())
             {
-                var cache = new MediaCache(temp.Path);
+                using var cache = new MediaCache(temp.Path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenJson)
                     .Enqueue(HttpStatusCode.TooManyRequests, string.Empty,
@@ -234,7 +239,6 @@ namespace NowPlaying.Tests
                 }
 
                 Assert.Equal(2, handler.Requests.Count);
-                Assert.Equal(0, cache.EntryCount);
             }
         }
     }

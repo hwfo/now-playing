@@ -1,424 +1,176 @@
-using System;
 using System.IO;
-using System.Linq;
-using System.Text.Json;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace NowPlaying.Tests
 {
+    /// <summary>
+    /// Covers media cache persistence and artwork precedence using SQLite in a temporary directory.
+    /// Spotify's reuse of cached artwork is covered separately by SpotifyQueuePrefetchTests.
+    /// </summary>
     public sealed class MediaCacheTests
     {
-        private static TrackInfo Track(string title = "Song", string artist = "Artist",
-            string album = "Album", int? year = null, string coverUrl = null, byte[] cover = null)
+        private const string ApiCover = "https://i.scdn.co/image/cover";
+
+        private static TrackInfo Track(string title = "Song", int? year = null, string coverUrl = null, byte[] cover = null)
         {
             return new TrackInfo
             {
                 HasSession = true,
-                Source = "local",
                 Title = title,
-                Artist = artist,
-                Album = album,
+                Artist = "Artist",
+                Album = "Album",
                 Year = year,
                 CoverUrl = coverUrl,
                 CoverBytes = cover
             };
         }
 
-        // Writes an index with legacy per-track cover names and no ContentAddressed marker. The
-        // keys use the current format so the test tracks can look their entries up; the old raw-key
-        // format is covered separately in MediaCacheIntegrityTests.
-        private static void WriteLegacyIndex(string directory,
-            params (string Title, string CoverFile)[] covers)
+        [Fact]
+        public async Task Reopen_RestoresYearAndCoverButNotSpotifyId()
         {
-            var entries = covers.Select(cover => new
+            using var temp = new TempDirectory();
+            byte[] cover = [1, 2, 3];
+            using (var cache = new MediaCache(temp.Path))
             {
-                Key = new TrackInfo { Title = cover.Title, Artist = "Artist", Album = "Album" }.Key,
-                Title = cover.Title,
-                Artist = "Artist",
-                Album = "Album",
-                CoverUrl = string.Empty,
-                SpotifyId = string.Empty,
-                CoverFile = cover.CoverFile,
-                LastSeenUtc = DateTime.UtcNow
-            });
-            File.WriteAllText(Path.Combine(directory, "index.json"), JsonSerializer.Serialize(entries));
+                TrackInfo original = Track(year: 2018, coverUrl: ApiCover, cover: cover);
+                original.SpotifyId = "other-release";
+                await cache.PutAsync(original);
+            }
+
+            using var reopened = new MediaCache(temp.Path);
+            TrackInfo restored = Track(coverUrl: ApiCover);
+            Assert.True(await reopened.TryEnrichAsync(restored));
+            Assert.Equal(2018, restored.Year);
+            Assert.Equal(cover, restored.CoverBytes);
+            Assert.Null(restored.SpotifyId);
         }
 
         [Fact]
-        public void Put_CreatesDirectoryAndIndex()
+        public async Task TryEnrichAsync_DoesNotOverwriteResolvedValues()
         {
-            using (var temp = new TempDirectory())
-            {
-                string directory = Path.Combine(temp.Path, "cache");
-                var cache = new MediaCache(directory);
+            using var temp = new TempDirectory();
+            using var cache = new MediaCache(temp.Path);
+            await cache.PutAsync(Track(year: 2018, coverUrl: ApiCover, cover: [1]));
 
-                cache.Put(Track(year: 2018));
-
-                Assert.True(Directory.Exists(directory));
-                Assert.True(File.Exists(Path.Combine(directory, "index.json")));
-            }
+            TrackInfo resolved = Track(year: 2020, coverUrl: ApiCover, cover: [9]);
+            Assert.True(await cache.TryEnrichAsync(resolved));
+            Assert.Equal(2020, resolved.Year);
+            Assert.Equal(new byte[] { 9 }, resolved.CoverBytes);
         }
 
         [Fact]
-        public void TryEnrich_RestoresMetadataAndCover()
+        public async Task PutAsync_DoesNotCacheFramesWithoutASession()
         {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                byte[] cover = { 1, 2, 3, 4 };
-                TrackInfo original = Track(year: 2018, coverUrl: "https://example/cover", cover: cover);
-                cache.Put(original);
+            using var temp = new TempDirectory();
+            using var cache = new MediaCache(temp.Path);
+            TrackInfo frame = Track(year: 2018, cover: [1]);
+            frame.HasSession = false;
+            await cache.PutAsync(frame);
 
-                var restored = new TrackInfo
-                {
-                    HasSession = true,
-                    Title = original.Title,
-                    Artist = original.Artist,
-                    Album = original.Album,
-                    CoverUrl = original.CoverUrl
-                };
-
-                Assert.True(cache.TryEnrich(restored));
-                Assert.Equal(2018, restored.Year);
-                Assert.Equal(cover, restored.CoverBytes);
-                Assert.True(restored.HasCover);
-            }
+            Assert.False(await cache.TryEnrichAsync(Track()));
         }
 
         [Fact]
-        public void TryEnrich_DoesNotOverwriteResolvedValues()
+        public async Task PutAsync_DoesNotServeAnOldCoverUnderANewUrl()
         {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                cache.Put(Track(year: 2018, coverUrl: "https://example/cover", cover: new byte[] { 1 }));
+            using var temp = new TempDirectory();
+            using var cache = new MediaCache(temp.Path);
+            await cache.PutAsync(Track(coverUrl: ApiCover, cover: [1]));
 
-                var info = Track(year: 2020, coverUrl: "https://example/cover", cover: new byte[] { 9, 9 });
-                Assert.True(cache.TryEnrich(info));
-                Assert.Equal(2020, info.Year);
-                Assert.Equal(new byte[] { 9, 9 }, info.CoverBytes);
-            }
+            TrackInfo changed = Track(coverUrl: ApiCover + "-new");
+            Assert.True(await cache.TryEnrichAsync(changed));
+            Assert.False(changed.HasCover);
+            await cache.PutAsync(changed);
+
+            Assert.True(await cache.TryEnrichAsync(changed));
+            Assert.False(changed.HasCover);
         }
 
         [Fact]
-        public void TryEnrich_IgnoresASpotifyIdCachedByAnOlderBuild()
+        public async Task PutAsync_PreservesTheApiCoverAndUpdatesTheYearDuringLocalPlayback()
         {
-            using (var temp = new TempDirectory())
-            {
-                // Releases of the same song can share title, artist and album but have different
-                // Spotify ids. A cached id must never be treated as the current release's id.
-                var stale = new
-                {
-                    Key = Track().Key,
-                    Title = "Song",
-                    Artist = "Artist",
-                    Album = "Album",
-                    CoverUrl = string.Empty,
-                    SpotifyId = "stale-release",
-                    LastSeenUtc = DateTime.UtcNow
-                };
-                File.WriteAllText(Path.Combine(temp.Path, "index.json"),
-                    JsonSerializer.Serialize(new[] { stale }));
-                var cache = new MediaCache(temp.Path);
+            using var temp = new TempDirectory();
+            using var cache = new MediaCache(temp.Path);
+            await cache.PutAsync(Track(year: 2018, coverUrl: ApiCover, cover: [1, 2, 3]));
+            await cache.PutAsync(Track(year: 2020, cover: [4]));
 
-                var restored = Track();
-
-                Assert.True(cache.TryEnrich(restored));
-                Assert.Equal(string.Empty, restored.SpotifyId ?? string.Empty);
-            }
-        }
-
-        [Fact]
-        public void Put_DoesNotStoreTheSpotifyId()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                TrackInfo original = Track();
-                original.SpotifyId = "track-id";
-                cache.Put(original);
-
-                string json = File.ReadAllText(Path.Combine(temp.Path, "index.json"));
-                using (JsonDocument document = JsonDocument.Parse(json))
-                {
-                    Assert.False(document.RootElement[0].TryGetProperty("SpotifyId", out _));
-                }
-            }
-        }
-
-        [Fact]
-        public void TryEnrich_UnknownKeyReturnsFalse()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-
-                Assert.False(cache.TryEnrich(Track()));
-            }
-        }
-
-        [Fact]
-        public void TryEnrich_WithNullReturnsFalse()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-
-                Assert.False(cache.TryEnrich(null));
-            }
-        }
-
-        [Fact]
-        public void Put_WithoutSessionIsIgnored()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-
-                cache.Put(TrackInfo.Empty());
-
-                Assert.False(File.Exists(Path.Combine(temp.Path, "index.json")));
-            }
-        }
-
-        [Fact]
-        public void GetCover_RequiresMatchingKeyAndUrl()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                TrackInfo info = Track(coverUrl: "https://example/cover", cover: new byte[] { 1, 2 });
-                cache.Put(info);
-
-                Assert.Equal(new byte[] { 1, 2 }, cache.GetCover(info.Key, "https://example/cover"));
-                Assert.Null(cache.GetCover(info.Key, "https://example/other"));
-                Assert.Null(cache.GetCover("unknown", "https://example/cover"));
-                Assert.Null(cache.GetCover(null, "https://example/cover"));
-            }
-        }
-
-        [Fact]
-        public void Cache_PersistsAcrossInstances()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var first = new MediaCache(temp.Path);
-                first.Put(Track(year: 1999));
-
-                var second = new MediaCache(temp.Path);
-                var info = Track();
-
-                Assert.True(second.TryEnrich(info));
-                Assert.Equal(1999, info.Year);
-            }
+            TrackInfo api = Track(coverUrl: ApiCover);
+            Assert.True(await cache.TryEnrichAsync(api));
+            Assert.Equal(2020, api.Year);
+            Assert.Equal(new byte[] { 1, 2, 3 }, api.CoverBytes);
         }
 
         [Theory]
-        [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 }, ".jpg")]
-        [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, ".png")]
-        [InlineData(new byte[] { 0x47, 0x49, 0x46, 0x38, 0x39, 0x61 }, ".gif")]
-        [InlineData(new byte[] { 0x42, 0x4D, 0x36, 0x00 }, ".bmp")]
-        [InlineData(new byte[] { 0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50 }, ".webp")]
-        [InlineData(new byte[] { 0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45 }, ".img")]
-        [InlineData(new byte[] { 0x00, 0x01, 0x02, 0x03 }, ".img")]
-        [InlineData(new byte[] { 0xFF }, ".img")]
-        public void Put_NamesTheCoverAfterItsSignature(byte[] cover, string expectedExtension)
+        [InlineData(null)]
+        [InlineData(ApiCover)]
+        public async Task PutAsync_ReplacesArtworkWhenTheBytesChange(string coverUrl)
         {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                TrackInfo info = Track(coverUrl: "https://example/cover", cover: cover);
+            using var temp = new TempDirectory();
+            using var cache = new MediaCache(temp.Path);
+            await cache.PutAsync(Track(year: 2018, coverUrl: coverUrl, cover: [1]));
+            await cache.PutAsync(Track(coverUrl: coverUrl, cover: [2]));
 
-                cache.Put(info);
-
-                string[] files = Directory.GetFiles(temp.Path)
-                    .Where(path => !string.Equals(Path.GetFileName(path), "index.json",
-                        StringComparison.Ordinal))
-                    .ToArray();
-                Assert.Single(files);
-                Assert.EndsWith(expectedExtension, files[0]);
-                Assert.Equal(cover, cache.GetCover(info.Key, "https://example/cover"));
-            }
+            TrackInfo restored = Track(coverUrl: coverUrl);
+            Assert.True(await cache.TryEnrichAsync(restored));
+            Assert.Equal(2018, restored.Year);
+            Assert.Equal(new byte[] { 2 }, restored.CoverBytes);
         }
 
         [Fact]
-        public void Load_DeduplicatesLegacyCoversWithTheSameBytes()
+        public async Task PutAsync_FillsMissingApiArtworkFromALocalFrame()
         {
-            using (var temp = new TempDirectory())
-            {
-                byte[] png = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-                File.WriteAllBytes(Path.Combine(temp.Path, "one.img"), png);
-                File.WriteAllBytes(Path.Combine(temp.Path, "two.img"), png);
-                WriteLegacyIndex(temp.Path, ("One", "one.img"), ("Two", "two.img"));
+            using var temp = new TempDirectory();
+            using var cache = new MediaCache(temp.Path);
+            await cache.PutAsync(Track(coverUrl: ApiCover));
+            await cache.PutAsync(Track(cover: [4]));
+            await cache.PutAsync(Track());
 
-                var cache = new MediaCache(temp.Path);
-                var one = Track("One");
-                var two = Track("Two");
-
-                Assert.True(cache.TryEnrich(one));
-                Assert.True(cache.TryEnrich(two));
-                Assert.Equal(png, one.CoverBytes);
-                Assert.Equal(png, two.CoverBytes);
-                Assert.Single(Directory.GetFiles(temp.Path, "*.png"));
-                Assert.Empty(Directory.GetFiles(temp.Path, "*.img"));
-            }
+            TrackInfo restored = Track(coverUrl: ApiCover);
+            Assert.True(await cache.TryEnrichAsync(restored));
+            Assert.Equal(new byte[] { 4 }, restored.CoverBytes);
         }
 
         [Fact]
-        public void Remove_KeepsASharedCoverUntilTheLastReferenceIsGone()
+        public async Task Reopen_RetainsTracksPastTheFormerLimit()
         {
-            using (var temp = new TempDirectory())
+            using var temp = new TempDirectory();
+            using (var cache = new MediaCache(temp.Path))
             {
-                var cache = new MediaCache(temp.Path);
-                byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02 };
-                TrackInfo first = Track("First", coverUrl: "https://example/cover", cover: jpeg);
-                TrackInfo second = Track("Second", coverUrl: "https://example/cover", cover: jpeg);
-                cache.Put(first);
-                cache.Put(second);
-
-                cache.Remove(first.Key);
-
-                Assert.Single(Directory.GetFiles(temp.Path, "*.jpg"));
-                Assert.Equal(jpeg, cache.GetCover(second.Key, second.CoverUrl));
-
-                cache.Remove(second.Key);
-
-                Assert.Empty(Directory.GetFiles(temp.Path, "*.jpg"));
+                for (int i = 0; i <= 300; i++)
+                {
+                    await cache.PutAsync(Track(title: $"Track {i}", year: 2000 + i % 21));
+                }
             }
+
+            using var reopened = new MediaCache(temp.Path);
+            TrackInfo first = Track(title: "Track 0");
+            TrackInfo last = Track(title: "Track 300");
+            Assert.True(await reopened.TryEnrichAsync(first));
+            Assert.True(await reopened.TryEnrichAsync(last));
+            Assert.Equal(2000, first.Year);
+            Assert.Equal(2006, last.Year);
         }
 
         [Fact]
-        public void Put_ReplacingASharedCoverKeepsTheFileForTheOtherTrack()
+        public async Task PutAsync_RebuildsWithoutImportingOrChangingLegacyFiles()
         {
-            using (var temp = new TempDirectory())
+            using var temp = new TempDirectory();
+            string index = Path.Combine(temp.Path, "index.json");
+            string cover = Path.Combine(temp.Path, "old-cover.jpg");
+            string json = $$"""[{"Key":"{{Track().Key}}","Year":1999,"CoverFile":"old-cover.jpg"}]""";
+            byte[] coverBytes = [7, 8, 9];
+            File.WriteAllText(index, json);
+            File.WriteAllBytes(cover, coverBytes);
+
+            using (var cache = new MediaCache(temp.Path))
             {
-                var cache = new MediaCache(temp.Path);
-                byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02 };
-                byte[] png = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-                TrackInfo first = Track("First", coverUrl: "https://example/one", cover: jpeg);
-                TrackInfo second = Track("Second", coverUrl: "https://example/two", cover: jpeg);
-                cache.Put(first);
-                cache.Put(second);
-
-                cache.Put(Track("First", coverUrl: "https://example/three", cover: png));
-
-                Assert.Single(Directory.GetFiles(temp.Path, "*.jpg"));
-                Assert.Single(Directory.GetFiles(temp.Path, "*.png"));
-                Assert.Equal(jpeg, cache.GetCover(second.Key, second.CoverUrl));
+                Assert.False(await cache.TryEnrichAsync(Track()));
+                await cache.PutAsync(Track(year: 2020));
             }
-        }
 
-        [Fact]
-        public void Remove_DeletesEntryAndCoverFile()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                TrackInfo info = Track(coverUrl: "https://example/cover", cover: new byte[] { 1, 2, 3 });
-                cache.Put(info);
-                Assert.Single(Directory.GetFiles(temp.Path, "*.img"));
-
-                cache.Remove(info.Key);
-
-                Assert.Null(cache.GetCover(info.Key, "https://example/cover"));
-                Assert.False(cache.TryEnrich(Track()));
-                Assert.Empty(Directory.GetFiles(temp.Path, "*.img"));
-            }
-        }
-
-        [Fact]
-        public void Remove_UnknownKeyDoesNotThrow()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-
-                cache.Remove("missing");
-                cache.Remove(null);
-            }
-        }
-
-        [Fact]
-        public void Load_DropsReferenceToMissingCoverFile()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var first = new MediaCache(temp.Path);
-                TrackInfo info = Track(coverUrl: "https://example/cover", cover: new byte[] { 1, 2 });
-                first.Put(info);
-                File.Delete(Directory.GetFiles(temp.Path, "*.img").Single());
-
-                var second = new MediaCache(temp.Path);
-                var restored = Track(coverUrl: "https://example/cover");
-
-                Assert.True(second.TryEnrich(restored));
-                Assert.Null(restored.CoverBytes);
-            }
-        }
-
-        [Fact]
-        public void Put_KeepsExistingCoverWhenNewFrameHasNone()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                TrackInfo withCover = Track(coverUrl: "https://example/cover", cover: new byte[] { 5, 6 });
-                cache.Put(withCover);
-                cache.Put(Track(coverUrl: "https://example/cover"));
-
-                var restored = Track(coverUrl: "https://example/cover");
-                Assert.True(cache.TryEnrich(restored));
-                Assert.Equal(new byte[] { 5, 6 }, restored.CoverBytes);
-            }
-        }
-
-        [Fact]
-        public void Put_KeepsExistingYearWhenNewFrameHasNone()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                cache.Put(Track(year: 2018));
-                cache.Put(Track());
-
-                var reloaded = new MediaCache(temp.Path);
-                var restored = Track();
-                Assert.True(reloaded.TryEnrich(restored));
-                Assert.Equal(2018, restored.Year);
-            }
-        }
-
-        [Fact]
-        public void Put_NewYearReplacesCachedYear()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                cache.Put(Track(year: 2018));
-                cache.Put(Track(year: 2019));
-
-                var restored = Track();
-                Assert.True(cache.TryEnrich(restored));
-                Assert.Equal(2019, restored.Year);
-            }
-        }
-
-        [Fact]
-        public void Put_StoresSeparateEntriesPerTrack()
-        {
-            using (var temp = new TempDirectory())
-            {
-                var cache = new MediaCache(temp.Path);
-                cache.Put(Track("First Song", year: 2001));
-                cache.Put(Track("Second Song", year: 2002));
-
-                var first = Track("First Song");
-                var second = Track("Second Song");
-                Assert.True(cache.TryEnrich(first));
-                Assert.True(cache.TryEnrich(second));
-                Assert.Equal(2001, first.Year);
-                Assert.Equal(2002, second.Year);
-            }
+            Assert.Equal(json, File.ReadAllText(index));
+            Assert.Equal(coverBytes, File.ReadAllBytes(cover));
         }
     }
 }

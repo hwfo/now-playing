@@ -11,6 +11,7 @@ namespace NowPlaying.Tests
     /// Pure shutdown-order/lifecycle decisions for task 011. TrayAppContext itself needs a real
     /// tray icon, timer and desktop message loop, so the cleanup gate, callback-suppression
     /// decision, card-suppression rule and ordered per-step runner are exercised here.
+    /// Cache persistence is covered separately by MediaCacheTests.
     ///
     /// Manual smoke matrix (requires a real tray/desktop; not automated):
     /// - normal Exit from the tray with no dialogs open;
@@ -94,11 +95,11 @@ namespace NowPlaying.Tests
             AssertBefore(order, "dispose-form", "dispose-spotify-client");
             AssertBefore(order, "dispose-form", "dispose-year-lookup");
             AssertBefore(order, "dispose-form", "dispose-tray-icons");
-            AssertBefore(order, "dispose-year-lookup", "flush-caches");
-            AssertBefore(order, "dispose-tray-menu", "flush-caches");
-            AssertBefore(order, "dispose-spotify-client", "flush-caches");
-            AssertBefore(order, "dispose-tray-icons", "flush-caches");
-            Assert.Equal("flush-caches", order[order.Length - 1]);
+            AssertBefore(order, "dispose-year-lookup", "dispose-media-cache");
+            AssertBefore(order, "dispose-tray-menu", "dispose-media-cache");
+            AssertBefore(order, "dispose-spotify-client", "dispose-media-cache");
+            AssertBefore(order, "dispose-tray-icons", "dispose-media-cache");
+            Assert.Equal("dispose-media-cache", order[order.Length - 1]);
         }
 
         [Fact]

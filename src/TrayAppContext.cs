@@ -100,8 +100,7 @@ namespace NowPlaying
         }
 
         // The ordered cleanup phases. Kept as pure data so the shutdown ordering can be tested
-        // without a tray icon, registry or message loop. The final step persists MediaCache
-        // recency that was deliberately not written on every poll.
+        // without a tray icon, registry or message loop.
         internal static readonly string[] ShutdownStepOrder =
         {
             "suppress-settings-dialog",
@@ -119,7 +118,7 @@ namespace NowPlaying
             "dispose-year-lookup",
             "dispose-timer",
             "dispose-tray-icons",
-            "flush-caches"
+            "dispose-media-cache"
         };
 
         // Idempotence gate for the shared ExitApp/Dispose cleanup.
@@ -1188,7 +1187,7 @@ namespace NowPlaying
                             // Windows media session items are treated as local tracks; the API
                             // frame is what identifies episodes, ads and API local files.
                             fallback.ItemKind = PlaybackItemKind.Track;
-                            _cache.TryEnrich(fallback);
+                            await _cache.TryEnrichAsync(fallback);
                             info = fallback;
                         }
                         else if (_lastInfo != null && _lastInfo.HasSession)
@@ -1226,7 +1225,7 @@ namespace NowPlaying
                         // Windows media session items are treated as local tracks; the API frame is
                         // what identifies episodes, ads and API local files.
                         info.ItemKind = PlaybackItemKind.Track;
-                        _cache.TryEnrich(info);
+                        await _cache.TryEnrichAsync(info);
                     }
                 }
 
@@ -1254,11 +1253,6 @@ namespace NowPlaying
                         string.IsNullOrEmpty(info.Source) ? "none" : info.Source, info.Title, info.Artist);
                 }
 
-                if (info.HasSession && string.Equals(info.Source, "local", StringComparison.Ordinal))
-                {
-                    _cache.Put(info);
-                }
-
                 _lastInfo = info;
                 _form.UpdateTrack(info);
                 UpdateLikeState(info);
@@ -1266,6 +1260,12 @@ namespace NowPlaying
                 UpdateTray(info);
                 MaybePrefetchNext(info);
 
+                if (info.HasSession && string.Equals(info.Source, "local", StringComparison.Ordinal))
+                {
+                    await _cache.PutAsync(info);
+                }
+
+                if (IsUiSuppressed || _lastInfo != info) return;
                 if (info.HasSession && _config.LookUpReleaseYear && !info.Year.HasValue &&
                     string.Equals(info.Source, "local", StringComparison.Ordinal))
                 {
@@ -1372,8 +1372,8 @@ namespace NowPlaying
                     string.Equals(_lastInfo.Source, "local", StringComparison.Ordinal))
                 {
                     _lastInfo.Year = year;
-                    _cache.Put(_lastInfo);
                     _form.UpdateYear(year);
+                    await _cache.PutAsync(_lastInfo);
                 }
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -1772,7 +1772,9 @@ namespace NowPlaying
                 _resolvedTrackKey = info.Key;
                 _resolvedTrackSource = info.Source;
                 info.SpotifyId = trackId;
-                _cache.Put(info);
+                await _cache.PutAsync(info);
+                if (IsUiSuppressed || !IsStillCurrent(info) ||
+                    accountEpoch != GetAccountCacheEpoch() || !_spotify.IsConnected) return;
                 Log.Information("Resolved local track {Title} to Spotify id {TrackId}",
                     info.Title, trackId);
                 UpdateMembershipState(_lastInfo);
@@ -3074,7 +3076,7 @@ namespace NowPlaying
                 { "dispose-year-lookup", DisposeYearLookupForShutdown },
                 { "dispose-timer", DisposeTimerForShutdown },
                 { "dispose-tray-icons", DisposeTrayIconsForShutdown },
-                { "flush-caches", FlushCachesForShutdown }
+                { "dispose-media-cache", () => _cache?.Dispose() }
             };
             RunCleanupSteps(ShutdownStepOrder, steps,
                 delegate(string step, Exception ex)
@@ -3251,20 +3253,6 @@ namespace NowPlaying
                     _currentTrayIcon = null;
                 }
             }
-        }
-
-        // Last shutdown step, after all UI, tray and client activity has stopped: persist in-memory
-        // recency (and any other dirty MediaCache state) that hits do not write on every poll.
-        // RunCleanupSteps isolates a flush failure so it cannot skip the rest of shutdown or exit.
-        private void FlushCachesForShutdown()
-        {
-            FlushMediaCacheForShutdown(_cache);
-        }
-
-        // Kept as a pure helper so the exit flush hook can be tested without a tray icon/message loop.
-        internal static void FlushMediaCacheForShutdown(MediaCache cache)
-        {
-            if (cache != null) cache.Flush();
         }
 
         protected override void Dispose(bool disposing)
