@@ -6,6 +6,7 @@ using Windows.Media.Control;
 using Serilog;
 using NowPlaying.Core;
 using NowPlaying.Infrastructure.Diagnostics;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Infrastructure.Media
 {
@@ -320,7 +321,7 @@ namespace NowPlaying.Infrastructure.Media
             return fallback;
         }
 
-        private const int MaxThumbnailBytes = 8 * 1024 * 1024;
+        private static int MaxThumbnailBytes => RuntimeOptions.Defaults.Media.MaxThumbnailBytes;
 
         private static async Task<byte[]> ReadThumbnailAsync(
             global::Windows.Storage.Streams.IRandomAccessStreamReference reference)

@@ -43,9 +43,9 @@ namespace NowPlaying.Tests
             Assert.False(IsTopMost(handle));
         }
 
-        private static AppConfig Config()
+        private static UserSettings Config()
         {
-            return new AppConfig
+            return new UserSettings
             {
                 UseAlbumArtTrayIcon = false,
                 LookUpReleaseYear = false,
@@ -118,7 +118,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void PinnedAtStartupSetsTopMostWindowStyle()
         {
-            AppConfig config = Config();
+            UserSettings config = Config();
             config.PinWindow = true;
 
             using (var form = new NowPlayingForm(config))
@@ -143,7 +143,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void EnsureTopMostRestoresAStyleWindowsDropped()
         {
-            AppConfig config = Config();
+            UserSettings config = Config();
             config.PinWindow = true;
 
             using (var form = new NowPlayingForm(config))
@@ -164,7 +164,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void EnablingAnAlreadyPinnedCardRestoresADroppedStyle()
         {
-            AppConfig config = Config();
+            UserSettings config = Config();
             config.PinWindow = true;
 
             using (var form = new NowPlayingForm(config))
@@ -805,7 +805,7 @@ namespace NowPlaying.Tests
         public void RestorePosition_KeepsASavedPositionOnScreen()
         {
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            AppConfig config = Config();
+            UserSettings config = Config();
             config.WindowX = area.Left + 40;
             config.WindowY = area.Top + 40;
 
@@ -821,7 +821,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void RestorePosition_ReplacesASavedPositionThatIsOffScreen()
         {
-            AppConfig config = Config();
+            UserSettings config = Config();
             config.WindowX = 50000;
             config.WindowY = 50000;
 
@@ -839,7 +839,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void ConstructorHonorsPinAndSuppressHideSettings()
         {
-            AppConfig config = Config();
+            UserSettings config = Config();
             config.PinWindow = true;
 
             using (var form = new NowPlayingForm(config))
@@ -870,7 +870,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void ActivateCard_WhileSuppressedRestoresTopMostWithoutShowingTheCard()
         {
-            AppConfig config = Config();
+            UserSettings config = Config();
             config.PinWindow = true;
 
             using (var form = new NowPlayingForm(config, 96))
@@ -910,7 +910,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                var config = new AppConfig(path)
+                var config = new UserSettings(path)
                 {
                     PinWindow = true,
                     UseAlbumArtTrayIcon = false,
@@ -924,7 +924,7 @@ namespace NowPlaying.Tests
 
                     Assert.False(form.Pinned);
                     Assert.False(form.Visible);
-                    Assert.False(AppConfig.Load(path).PinWindow);
+                    Assert.False(TestSettingsFile.Load(path).PinWindow);
                 }
             }
         }

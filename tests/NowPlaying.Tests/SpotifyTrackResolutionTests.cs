@@ -38,9 +38,9 @@ namespace NowPlaying.Tests
             "\"duration_ms\":200000,\"artists\":[{\"name\":\"Other Artist\"}]," +
             "\"album\":{\"name\":\"Other Album\",\"images\":[]}}}";
 
-        private static AppConfig ConnectedConfig()
+        private static UserSettings ConnectedConfig()
         {
-            var config = new AppConfig
+            var config = new UserSettings
             {
                 SpotifyClientId = "client-id",
                 GrantedScopes =

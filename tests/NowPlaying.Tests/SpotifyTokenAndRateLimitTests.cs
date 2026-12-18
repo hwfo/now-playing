@@ -41,9 +41,9 @@ namespace NowPlaying.Tests
             return "{\"error\":\"" + errorCode + "\",\"error_description\":\"test\"}";
         }
 
-        private static AppConfig ConnectedConfig(string path = null)
+        private static UserSettings ConnectedConfig(string path = null)
         {
-            AppConfig config = string.IsNullOrEmpty(path) ? new AppConfig() : AppConfig.Load(path);
+            UserSettings config = string.IsNullOrEmpty(path) ? new UserSettings() : TestSettingsFile.Load(path);
             config.SpotifyClientId = "client-id";
             config.GrantedScopes = ConfigScope;
             config.SetRefreshToken("refresh-token");
@@ -136,7 +136,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenErrorJson(errorCode), (HttpStatusCode)statusCode);
                 var clock = Clock();
@@ -169,7 +169,7 @@ namespace NowPlaying.Tests
                     Assert.Equal(1, notifications);
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal("client-id", reloaded.Config.SpotifyClientId);
                 Assert.Null(reloaded.Config.GetRefreshToken());
@@ -183,7 +183,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenErrorJson("invalid_grant"), HttpStatusCode.BadRequest)
                     .EnqueueJson(RotatedTokenJson)
@@ -221,7 +221,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenErrorJson("invalid_grant"), HttpStatusCode.BadRequest);
 
@@ -251,7 +251,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 config.GrantedScopes = "old-scope";
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(RotatedTokenJson)
@@ -275,7 +275,7 @@ namespace NowPlaying.Tests
         public async Task GetNowPlayingAsync_TokenInvalidRequest_BacksOffWithoutClearingTheToken()
         {
             var clock = Clock();
-            AppConfig config = ConnectedConfig();
+            UserSettings config = ConnectedConfig();
             var handler = new StubHttpMessageHandler()
                 .EnqueueJson(TokenErrorJson("invalid_request"), HttpStatusCode.BadRequest)
                 .EnqueueJson(TokenJson)
@@ -308,7 +308,7 @@ namespace NowPlaying.Tests
         public async Task GetNowPlayingAsync_TokenRateLimit_ShortRetryAfterIsNotRaisedToSixtySeconds()
         {
             var clock = Clock();
-            AppConfig config = ConnectedConfig();
+            UserSettings config = ConnectedConfig();
             var handler = new StubHttpMessageHandler()
                 .EnqueueAsync(request => Task.FromResult(RateLimited(TimeSpan.FromSeconds(5))))
                 .EnqueueJson(TokenJson)
@@ -333,7 +333,7 @@ namespace NowPlaying.Tests
         public async Task GetNowPlayingAsync_TokenServerError_UsesExponentialBackoffWhenRetryAfterIsAbsent()
         {
             var clock = Clock();
-            AppConfig config = ConnectedConfig();
+            UserSettings config = ConnectedConfig();
             var handler = new StubHttpMessageHandler()
                 .Enqueue(HttpStatusCode.ServiceUnavailable, "unavailable")
                 .Enqueue(HttpStatusCode.BadGateway, "bad gateway")
@@ -636,7 +636,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenJson)
                     .Enqueue(HttpStatusCode.Unauthorized)
@@ -658,7 +658,7 @@ namespace NowPlaying.Tests
                 Assert.Equal("refresh_token", refreshForm["grant_type"]);
                 Assert.Equal("refresh-token", refreshForm["refresh_token"]);
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal("rotated-refresh", reloaded.Config.GetRefreshToken());
                 Assert.Equal(ConfigScope, reloaded.Config.GrantedScopes);

@@ -45,6 +45,7 @@
 
   <ItemGroup>
     <Compile Include="src\**\*.cs" />
+    <EmbeddedResource Include="appsettings.json" LogicalName="NowPlaying.appsettings.json" />
   </ItemGroup>
 
   <ItemGroup>
@@ -54,7 +55,10 @@
   <ItemGroup>
     <PackageReference Include="Akavache.Sqlite3" Version="15.0.0" />
     <PackageReference Include="Akavache.SystemTextJson" Version="15.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="11.0.1" />
     <PackageReference Include="MinVer" Version="8.0.0" PrivateAssets="All" />
     <PackageReference Include="Serilog" Version="4.4.2" />
     <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
@@ -94,6 +98,7 @@
     <!-- A published exe older than any build input would package stale code. -->
     <ItemGroup>
       <InstallerAppInput Include="$(MSBuildProjectDirectory)\NowPlaying.csproj" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\appsettings.json" />
       <InstallerAppInput Include="$(MSBuildProjectDirectory)\src\**\*.cs" />
       <InstallerAppInput Include="$(MSBuildProjectDirectory)\src\Properties\app.manifest" />
       <InstallerAppInput Include="$(MSBuildProjectDirectory)\assets\icon.ico" />

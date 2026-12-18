@@ -11,7 +11,7 @@ using NowPlaying.Properties;
 namespace NowPlaying.Tests
 {
     /// <summary>
-    /// Behavioural tests for credential persistence through the AppConfig temp-path seam and the
+    /// Behavioural tests for credential persistence through the UserSettings temp-path seam and the
     /// stub HTTP transport. No socket, real Spotify account or real settings file is involved.
     /// </summary>
     public sealed class SpotifyCredentialPersistenceTests
@@ -31,10 +31,10 @@ namespace NowPlaying.Tests
             return new StubTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         }
 
-        private static AppConfig ConfigAt(string path, string clientId = "client-id",
+        private static UserSettings ConfigAt(string path, string clientId = "client-id",
             string refreshToken = "old-refresh", string scopes = "old-scope")
         {
-            AppConfig config = AppConfig.Load(path);
+            UserSettings config = TestSettingsFile.Load(path);
             config.SpotifyClientId = clientId;
             config.GrantedScopes = scopes;
             config.SetRefreshToken(refreshToken);
@@ -48,7 +48,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path); // target is a directory, so saving fails
-                AppConfig config = ConfigAt(path, "old-client", "old-refresh", "old-scope");
+                UserSettings config = ConfigAt(path, "old-client", "old-refresh", "old-scope");
                 var handler = new StubHttpMessageHandler().EnqueueJson(RotatedTokenJson);
 
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
@@ -77,7 +77,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConfigAt(path, "old-client", "old-refresh", "old-scope");
+                UserSettings config = ConfigAt(path, "old-client", "old-refresh", "old-scope");
                 var handler = new StubHttpMessageHandler().EnqueueJson(RotatedTokenJson);
 
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
@@ -90,7 +90,7 @@ namespace NowPlaying.Tests
                     Assert.True(client.IsConnected);
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal("new-client", reloaded.Config.SpotifyClientId);
                 Assert.Equal("rotated-refresh", reloaded.Config.GetRefreshToken());
@@ -104,7 +104,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConfigAt(path);
+                UserSettings config = ConfigAt(path);
                 var handler = new StubHttpMessageHandler();
 
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
@@ -117,7 +117,7 @@ namespace NowPlaying.Tests
                     Assert.Empty(handler.Requests);
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.False(reloaded.Config.HasSpotifyConnection);
                 Assert.Equal(string.Empty, reloaded.Config.SpotifyClientId);
@@ -132,7 +132,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path);
-                AppConfig config = ConfigAt(path);
+                UserSettings config = ConfigAt(path);
 
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 {
@@ -154,7 +154,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConfigAt(path);
+                UserSettings config = ConfigAt(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(RotatedTokenJson)
                     .Enqueue(HttpStatusCode.NoContent);
@@ -171,7 +171,7 @@ namespace NowPlaying.Tests
                     Assert.Equal("old-refresh", form["refresh_token"]);
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal("rotated-refresh", reloaded.Config.GetRefreshToken());
                 Assert.Equal(TokenScope, reloaded.Config.GrantedScopes);
@@ -185,7 +185,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path);
-                AppConfig config = ConfigAt(path);
+                UserSettings config = ConfigAt(path);
                 StubTimeProvider clock = Clock();
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(RotatedTokenJson)
@@ -216,7 +216,7 @@ namespace NowPlaying.Tests
                     Assert.Equal(2, handler.Requests.Count); // pending save retried, no second token call
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal("rotated-refresh", reloaded.Config.GetRefreshToken());
                 Assert.Equal(TokenScope, reloaded.Config.GrantedScopes);
@@ -230,7 +230,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path);
-                AppConfig config = ConfigAt(path);
+                UserSettings config = ConfigAt(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(ScopeOnlyTokenJson)
                     .Enqueue(HttpStatusCode.NoContent);
@@ -251,7 +251,7 @@ namespace NowPlaying.Tests
                     Assert.Equal(2, handler.Requests.Count);
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal("old-refresh", reloaded.Config.GetRefreshToken());
                 Assert.Equal(TokenScope, reloaded.Config.GrantedScopes);
@@ -265,7 +265,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path);
-                AppConfig config = ConfigAt(path);
+                UserSettings config = ConfigAt(path);
                 var handler = new StubHttpMessageHandler().EnqueueJson(RotatedTokenJson);
                 var client = new SpotifyClient(config, null, handler, Clock());
                 try
@@ -280,7 +280,7 @@ namespace NowPlaying.Tests
                     client.Dispose();
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal("rotated-refresh", reloaded.Config.GetRefreshToken());
                 Assert.Equal(TokenScope, reloaded.Config.GrantedScopes);

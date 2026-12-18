@@ -125,7 +125,7 @@ namespace NowPlaying.Tests
         [InlineData("123456789012345")]
         public async Task ConnectAsync_RejectsMissingOrShortClientId(string clientId)
         {
-            using (var client = new SpotifyClient(new AppConfig()))
+            using (var client = new SpotifyClient(new UserSettings()))
             {
                 await Assert.ThrowsAsync<InvalidOperationException>(() => client.ConnectAsync(clientId));
             }
@@ -134,7 +134,7 @@ namespace NowPlaying.Tests
         [Fact]
         public async Task ConnectAsync_RejectsOverlongClientId()
         {
-            using (var client = new SpotifyClient(new AppConfig()))
+            using (var client = new SpotifyClient(new UserSettings()))
             {
                 await Assert.ThrowsAsync<InvalidOperationException>(
                     () => client.ConnectAsync(new string('a', 129)));

@@ -38,10 +38,10 @@ namespace NowPlaying.Tests
             return "{\"error\":\"" + errorCode + "\",\"error_description\":\"test\"}";
         }
 
-        private static AppConfig ConnectedConfig(string path, string clientId = "client-id",
+        private static UserSettings ConnectedConfig(string path, string clientId = "client-id",
             string refreshToken = "refresh-token", string scopes = FullScopes)
         {
-            AppConfig config = AppConfig.Load(path);
+            UserSettings config = TestSettingsFile.Load(path);
             config.SpotifyClientId = clientId;
             config.GrantedScopes = scopes;
             config.SetRefreshToken(refreshToken);
@@ -248,7 +248,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 config.SpotifyClientId = "old-client";
                 using (var host = new SettingsHost(config, 96))
                 {
@@ -265,7 +265,7 @@ namespace NowPlaying.Tests
                     Assert.True(form.TryPersistSettings());
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal("client-id", reloaded.Config.SpotifyClientId);
                 Assert.False(reloaded.Config.UseAlbumArtTrayIcon);
@@ -279,7 +279,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 using (var host = new SettingsHost(config, 96,
                     () => throw new InvalidOperationException("No warning should be shown")))
                 {
@@ -289,7 +289,7 @@ namespace NowPlaying.Tests
 
                     Assert.False(args.Cancel);
                     Assert.Equal(1, host.OnChangedCount);
-                    Assert.Equal(ConfigLoadStatus.Loaded, AppConfig.LoadWithResult(path).Status);
+                    Assert.Equal(ConfigLoadStatus.Loaded, TestSettingsFile.LoadWithResult(path).Status);
                 }
             }
         }
@@ -301,7 +301,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path); // target is a directory, so saving fails
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 int prompts = 0;
                 using (var host = new SettingsHost(config, 96,
                     delegate { prompts++; return DialogResult.No; }))
@@ -332,7 +332,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path);
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 int prompts = 0;
                 using (var host = new SettingsHost(config, 96,
                     delegate { prompts++; return DialogResult.Yes; }))
@@ -358,7 +358,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenErrorJson("invalid_grant"), HttpStatusCode.BadRequest)
                     .EnqueueJson(LoginTokenJson);
@@ -407,7 +407,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenErrorJson("invalid_client"), HttpStatusCode.Unauthorized);
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
@@ -436,7 +436,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 var handler = new StubHttpMessageHandler().EnqueueJson(LoginTokenJson);
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client,
@@ -483,7 +483,7 @@ namespace NowPlaying.Tests
                 using (var temp = new TempDirectory())
                 {
                     string path = temp.File("config.json");
-                    AppConfig config = AppConfig.Load(path);
+                    UserSettings config = TestSettingsFile.Load(path);
                     config.Opacity = 90;
                     var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
@@ -537,7 +537,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler();
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client,
@@ -572,7 +572,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path, scopes: "user-read-currently-playing");
+                UserSettings config = ConnectedConfig(path, scopes: "user-read-currently-playing");
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client,
                     connectAsync: delegate(string clientId)
@@ -605,7 +605,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenErrorJson("invalid_grant"), HttpStatusCode.BadRequest);
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
@@ -646,7 +646,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client,
                     connectAsync: delegate(string clientId)
@@ -683,7 +683,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client))
                 {
@@ -710,7 +710,7 @@ namespace NowPlaying.Tests
                     Assert.Equal(1, host.OnChangedCount);
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.Equal(string.Empty, reloaded.Config.SpotifyClientId);
                 Assert.Null(reloaded.Config.GetRefreshToken());
@@ -726,7 +726,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path); // target is a directory, so saving fails
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client))
                 {
@@ -753,7 +753,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client))
                 {
@@ -769,7 +769,7 @@ namespace NowPlaying.Tests
                     Assert.Equal("client-id", ClientIdBox(form).Text);
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal("client-id", reloaded.Config.SpotifyClientId);
                 Assert.Equal("refresh-token", reloaded.Config.GetRefreshToken());
             }
@@ -783,7 +783,7 @@ namespace NowPlaying.Tests
                 using (var temp = new TempDirectory())
                 {
                     string path = temp.File("config.json");
-                    AppConfig config = AppConfig.Load(path);
+                    UserSettings config = TestSettingsFile.Load(path);
                     var handler = new StubHttpMessageHandler().EnqueueJson(LoginTokenJson);
                     var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     using (var client = new SpotifyClient(config, null, handler, Clock()))
@@ -825,7 +825,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 var handler = new StubHttpMessageHandler()
                     .EnqueueJson(TokenErrorJson("invalid_grant"), HttpStatusCode.BadRequest);
                 using (var client = new SpotifyClient(config, null, handler, Clock()))
@@ -848,7 +848,7 @@ namespace NowPlaying.Tests
         public void CopyRedirectUri_WhenClipboardWorks_ReportsSuccessInTheStatusLine()
         {
             string copied = null;
-            using (var host = new SettingsHost(new AppConfig(), 96,
+            using (var host = new SettingsHost(new UserSettings(), 96,
                 clipboardWriter: delegate(string text)
                 {
                     copied = text;
@@ -867,7 +867,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void CopyRedirectUri_WhenClipboardIsUnavailable_ShowsNonBlockingFailure()
         {
-            using (var host = new SettingsHost(new AppConfig(), 96,
+            using (var host = new SettingsHost(new UserSettings(), 96,
                 clipboardWriter: delegate { return false; }))
             {
                 SettingsForm form = host.Form;
@@ -887,7 +887,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void CopyRedirectUri_WhenClipboardThrows_ReportsFailureInsteadOfCrashing()
         {
-            using (var host = new SettingsHost(new AppConfig(), 96,
+            using (var host = new SettingsHost(new UserSettings(), 96,
                 clipboardWriter: delegate
                 {
                     throw new InvalidOperationException("Clipboard is busy.");
@@ -910,7 +910,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 int prompts = 0;
                 using (var host = new SettingsHost(config, 96,
                     delegate { prompts++; return DialogResult.No; }))
@@ -930,7 +930,7 @@ namespace NowPlaying.Tests
                     Assert.False(form.IsDisposed);
                 }
 
-                ConfigLoadResult reloaded = AppConfig.LoadWithResult(path);
+                ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
                 Assert.Equal(ConfigLoadStatus.Loaded, reloaded.Status);
                 Assert.False(reloaded.Config.UseAlbumArtTrayIcon);
             }
@@ -943,7 +943,7 @@ namespace NowPlaying.Tests
             {
                 string path = temp.File("config.json");
                 Directory.CreateDirectory(path); // target is a directory, so saving fails
-                AppConfig config = AppConfig.Load(path);
+                UserSettings config = TestSettingsFile.Load(path);
                 int prompts = 0;
                 using (var host = new SettingsHost(config, 96,
                     delegate { prompts++; return DialogResult.No; }))
@@ -970,7 +970,7 @@ namespace NowPlaying.Tests
                 using (var temp = new TempDirectory())
                 {
                     string path = temp.File("config.json");
-                    AppConfig config = AppConfig.Load(path);
+                    UserSettings config = TestSettingsFile.Load(path);
                     var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                     using (var host = new SettingsHost(config, 96, spotify: client,
@@ -1001,7 +1001,7 @@ namespace NowPlaying.Tests
             using (var temp = new TempDirectory())
             {
                 string path = temp.File("config.json");
-                AppConfig config = ConnectedConfig(path);
+                UserSettings config = ConnectedConfig(path);
                 using (var client = new SpotifyClient(config, null, new StubHttpMessageHandler(), Clock()))
                 using (var host = new SettingsHost(config, 96, spotify: client))
                 {
@@ -1030,7 +1030,7 @@ namespace NowPlaying.Tests
             private bool _startupEnabled;
 
             public SettingsHost(int simulatedDpi)
-                : this(new AppConfig
+                : this(new UserSettings
                 {
                     UseAlbumArtTrayIcon = false,
                     LookUpReleaseYear = false,
@@ -1039,7 +1039,7 @@ namespace NowPlaying.Tests
             {
             }
 
-            public SettingsHost(AppConfig config, int simulatedDpi,
+            public SettingsHost(UserSettings config, int simulatedDpi,
                 Func<DialogResult> saveFailurePrompt = null, SpotifyClient spotify = null,
                 Func<string, Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
                 bool startupEnabled = false, Action<int> onOpacityPreview = null,
@@ -1078,7 +1078,7 @@ namespace NowPlaying.Tests
                 }
             }
 
-            public AppConfig Config { get; }
+            public UserSettings Config { get; }
             public SpotifyClient Spotify { get; }
             public SettingsForm Form { get; }
             public int OnChangedCount { get; private set; }

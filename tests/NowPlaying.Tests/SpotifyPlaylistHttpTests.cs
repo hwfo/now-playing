@@ -19,9 +19,9 @@ namespace NowPlaying.Tests
         private const string TokenJson =
             "{\"access_token\":\"access-1\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
 
-        private static AppConfig ConnectedConfig()
+        private static UserSettings ConnectedConfig()
         {
-            var config = new AppConfig
+            var config = new UserSettings
             {
                 SpotifyClientId = "client-id",
                 GrantedScopes = "playlist-read-private playlist-modify-public playlist-modify-private"

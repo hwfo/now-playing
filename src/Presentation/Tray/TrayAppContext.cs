@@ -25,7 +25,7 @@ namespace NowPlaying.Presentation.Tray
 {
     internal sealed partial class TrayAppContext : ApplicationContext
     {
-        private readonly AppConfig _config;
+        private readonly UserSettings _config;
         private readonly bool _configLoadFailed;
         private readonly string _configLoadBackupPath;
         private readonly MediaCache _cache;
@@ -84,10 +84,10 @@ namespace NowPlaying.Presentation.Tray
 
         // A large playlist collection is indexed in batches. Opening the menu again continues
         // where the previous batch stopped, because each finished playlist is saved by snapshot.
-        private const int MembershipPlaylistsPerRefresh = 40;
+        private static int MembershipPlaylistsPerRefresh => RuntimeOptions.Defaults.Tray.MembershipPlaylistsPerRefresh;
         // Inter-request quiet period for playlist membership reads (also kept after failed or
         // truncated reads so a failing playlist cannot cause a 40-request burst).
-        internal static readonly TimeSpan MembershipReadDelay = TimeSpan.FromMilliseconds(1500);
+        internal static TimeSpan MembershipReadDelay => RuntimeOptions.Defaults.Tray.MembershipReadDelay;
         private readonly LikeStateTracker _likeState = new LikeStateTracker();
         private string _resolvedTrackId;
         private string _resolvedTrackKey;
@@ -170,10 +170,9 @@ namespace NowPlaying.Presentation.Tray
             }
         }
 
-        public TrayAppContext(bool showOnStart, bool openSettings)
+        public TrayAppContext(ConfigLoadResult loadedConfig, bool showOnStart, bool openSettings)
         {
             Log.Information("Starting tray app (show={ShowOnStart}, settings={OpenSettings})", showOnStart, openSettings);
-            ConfigLoadResult loadedConfig = AppConfig.LoadWithResult();
             _config = loadedConfig.Config;
             _configLoadFailed = loadedConfig.Failed;
             _configLoadBackupPath = loadedConfig.BackupPath;
@@ -523,7 +522,7 @@ namespace NowPlaying.Presentation.Tray
 
         // The first run introduces the card. Later runs restore it when asked to or when it is
         // pinned: leaving a pinned card hidden after sign-in would contradict the pin.
-        internal static bool ShouldShowCardAtStartup(AppConfig config, bool showOnStart,
+        internal static bool ShouldShowCardAtStartup(UserSettings config, bool showOnStart,
             bool allowFirstRun = true)
         {
             if (config == null) return false;
@@ -534,7 +533,7 @@ namespace NowPlaying.Presentation.Tray
         // Decides the launch from the config state before FirstRunDone is changed. A config that
         // failed to load is not a first run: callers that know the load failed should suppress
         // that input rather than pre-setting FirstRunDone.
-        internal static StartupPlan PlanStartup(AppConfig config, bool showOnStart,
+        internal static StartupPlan PlanStartup(UserSettings config, bool showOnStart,
             bool allowFirstRun = true)
         {
             if (config == null) return new StartupPlan(false, false);
@@ -546,7 +545,7 @@ namespace NowPlaying.Presentation.Tray
         // The startup sequence the constructor runs: decide from the pre-mutation config, show
         // the card, and only then mark the first run done and persist it, exactly once. The
         // callbacks keep the real ordering testable without constructing a tray context.
-        internal static bool ApplyStartupPlan(AppConfig config, bool showOnStart, Action showCard,
+        internal static bool ApplyStartupPlan(UserSettings config, bool showOnStart, Action showCard,
             Action save, bool allowFirstRun = true)
         {
             StartupPlan plan = PlanStartup(config, showOnStart, allowFirstRun);

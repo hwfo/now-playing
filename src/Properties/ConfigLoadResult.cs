@@ -2,7 +2,7 @@ namespace NowPlaying.Properties
 {
     internal sealed class ConfigLoadResult
     {
-        public ConfigLoadResult(AppConfig config, ConfigLoadStatus status,
+        public ConfigLoadResult(UserSettings config, ConfigLoadStatus status,
             string error = null, string backupPath = null)
         {
             Config = config;
@@ -11,7 +11,7 @@ namespace NowPlaying.Properties
             BackupPath = backupPath;
         }
 
-        public AppConfig Config { get; }
+        public UserSettings Config { get; }
         public ConfigLoadStatus Status { get; }
 
         // A short non-secret diagnostic (JSON path/line or IO exception type/message).

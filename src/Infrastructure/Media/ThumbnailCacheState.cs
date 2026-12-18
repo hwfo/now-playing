@@ -1,4 +1,5 @@
 using System;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Infrastructure.Media
 {
@@ -10,9 +11,9 @@ namespace NowPlaying.Infrastructure.Media
     /// </summary>
     internal sealed class ThumbnailCacheState
     {
-        private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromSeconds(2);
-        private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
-        private const int MaxTrackedFailures = 30;
+        private static TimeSpan InitialRetryDelay => RuntimeOptions.Defaults.Media.ThumbnailInitialRetryDelay;
+        private static TimeSpan MaxRetryDelay => RuntimeOptions.Defaults.Media.ThumbnailMaxRetryDelay;
+        private static int MaxTrackedFailures => RuntimeOptions.Defaults.Media.MaxTrackedThumbnailFailures;
 
         private string _key;
         private byte[] _cover;

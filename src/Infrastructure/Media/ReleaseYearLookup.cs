@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using NowPlaying.Core;
 using NowPlaying.Infrastructure.Diagnostics;
 using NowPlaying.Presentation.Controls;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Infrastructure.Media
 {
@@ -20,20 +21,20 @@ namespace NowPlaying.Infrastructure.Media
         // A partial title, album or artist match must be a whole token run of at least this many
         // normalized characters: "I", "Up", "Us" or "Art" must not match "I Will Always Love
         // You", "Up in the Air", "Usher" or "Heart".
-        private const int MinPartialMatchLength = 4;
+        private static int MinPartialMatchLength => RuntimeOptions.Defaults.ReleaseYear.MinPartialMatchLength;
 
         // Ranking prefers an exact title over an annotated one, then an exact artist, then an
         // exact album. An exact title (8) still outranks an annotated title with both an exact
         // artist and an exact album (4 + 2), so the strongest signal always wins.
-        private const int ScoreTitleExact = 8;
-        private const int ScoreArtistExact = 4;
-        private const int ScoreAlbumExact = 2;
+        private static int ScoreTitleExact => RuntimeOptions.Defaults.ReleaseYear.ScoreTitleExact;
+        private static int ScoreArtistExact => RuntimeOptions.Defaults.ReleaseYear.ScoreArtistExact;
+        private static int ScoreAlbumExact => RuntimeOptions.Defaults.ReleaseYear.ScoreAlbumExact;
 
-        internal const int MaxCacheEntries = 256;
-        private static readonly TimeSpan RequestSpacing = TimeSpan.FromMilliseconds(1100);
-        private static readonly TimeSpan SuccessCacheLifetime = TimeSpan.FromHours(12);
-        private static readonly TimeSpan MissCacheLifetime = TimeSpan.FromMinutes(15);
-        private static readonly TimeSpan ErrorCacheLifetime = TimeSpan.FromMinutes(5);
+        internal static int MaxCacheEntries => RuntimeOptions.Defaults.ReleaseYear.MaxCacheEntries;
+        private static TimeSpan RequestSpacing => RuntimeOptions.Defaults.ReleaseYear.RequestSpacing;
+        private static TimeSpan SuccessCacheLifetime => RuntimeOptions.Defaults.ReleaseYear.SuccessCacheLifetime;
+        private static TimeSpan MissCacheLifetime => RuntimeOptions.Defaults.ReleaseYear.MissCacheLifetime;
+        private static TimeSpan ErrorCacheLifetime => RuntimeOptions.Defaults.ReleaseYear.ErrorCacheLifetime;
 
         private readonly HttpClient _http;
         private readonly LogThrottle _warnings = new LogThrottle();

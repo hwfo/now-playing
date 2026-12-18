@@ -55,7 +55,7 @@ namespace NowPlaying.Infrastructure.Storage
 
         public static string DefaultPath
         {
-            get { return Path.Combine(AppConfig.DirectoryPath, "playlist-membership.json"); }
+            get { return Path.Combine(UserSettingsFile.DirectoryPath, "playlist-membership.json"); }
         }
 
         public bool HasCompleteData(string playlistId, string snapshotId, bool requireRecordingCodes = false)
