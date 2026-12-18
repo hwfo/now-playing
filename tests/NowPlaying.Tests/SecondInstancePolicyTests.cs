@@ -3,15 +3,8 @@ using Xunit;
 namespace NowPlaying.Tests
 {
     /// <summary>
-    /// Pure second-instance decisions for task 018. The real named mutex/event wiring is covered
-    /// by the manual checklist in the task notes:
-    /// - rapid double launch during startup: one tray icon, and the card/settings request is
-    ///   delivered once the first process is ready;
-    /// - launching while the first instance is exiting: the new process signals it, takes over
-    ///   when the lock is released, and shows the card/settings (or reports a conflict), with no
-    ///   silent "nothing happens";
-    /// - launching while a diagnostic holds the mutex: the launch waits, then either starts once
-    ///   the diagnostic finishes or reports the conflict after about five seconds.
+    /// Covers retry limits and takeover decisions with literal attempt outcomes, not named
+    /// mutexes or events. StartupArgumentTests covers parsing the launch intent.
     /// </summary>
     public sealed class SecondInstancePolicyTests
     {
@@ -53,10 +46,10 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void AConflictExitsNonZero()
+        public void ExitCodesDistinguishSuccessFromAnInstanceConflict()
         {
-            Assert.Equal(0, Program.ExitCodeSuccess);
-            Assert.NotEqual(Program.ExitCodeSuccess, Program.ExitCodeInstanceBusy);
+            Assert.Equal(0, SingleInstance.ExitCodeSuccess);
+            Assert.Equal(2, SingleInstance.ExitCodeInstanceBusy);
         }
     }
 }

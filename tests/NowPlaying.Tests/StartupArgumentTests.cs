@@ -4,16 +4,8 @@ using Xunit;
 namespace NowPlaying.Tests
 {
     /// <summary>
-    /// Pure command-line parsing for task 018. No mutex, event, config, cache or window is
-    /// involved here; the real single-instance and diagnostic wiring is covered by the manual
-    /// checklist in the task notes:
-    /// - "--preview --sample" writes the default preview.png/preview.txt next to the executable,
-    ///   never files named "--sample" or "--sample.txt" in the working directory;
-    /// - explicit paths are honoured for every diagnostic mode;
-    /// - a diagnostic started while the tray app or another diagnostic holds the mutex exits
-    ///   nonzero with a clear message and writes no preview, config or cache file;
-    /// - a normal launch while a diagnostic holds the mutex either starts after it finishes or
-    ///   reports the conflict after about five seconds.
+    /// Covers launch modes, flags and output paths with literal arguments and no native
+    /// resources or fakes. SecondInstancePolicyTests covers second-launch decisions.
     /// </summary>
     public sealed class StartupArgumentTests
     {
@@ -21,7 +13,7 @@ namespace NowPlaying.Tests
 
         private static StartupOptions Parse(params string[] args)
         {
-            return Program.ParseArguments(args, BaseDirectory);
+            return StartupOptions.Parse(args, BaseDirectory);
         }
 
         private static string DefaultPath(string fileName)
@@ -49,7 +41,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void NullArgumentsFallBackToTheTrayDefaults()
         {
-            StartupOptions options = Program.ParseArguments(null, BaseDirectory);
+            StartupOptions options = StartupOptions.Parse(null, BaseDirectory);
 
             Assert.Equal(StartupMode.Tray, options.Mode);
             Assert.Null(options.OutputPath);
@@ -74,7 +66,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void MissingBaseDirectoryFallsBackToTheApplicationDirectory()
         {
-            StartupOptions options = Program.ParseArguments(new[] { "--preview" }, null);
+            StartupOptions options = StartupOptions.Parse(new[] { "--preview" }, null);
 
             Assert.Equal(Path.Combine(System.AppContext.BaseDirectory, "preview.png"),
                 options.OutputPath);
