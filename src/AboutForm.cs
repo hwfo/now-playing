@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
+using Serilog;
 
 namespace NowPlaying
 {
@@ -163,8 +164,9 @@ namespace NowPlaying
                     return attribute.Copyright + "  \u00B7  MIT licensed";
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                Log.Warning(ex, "Could not read About copyright metadata");
             }
             return "MIT licensed";
         }
@@ -179,8 +181,9 @@ namespace NowPlaying
                     return sized.ToBitmap();
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                Log.Warning(ex, "Could not render the About application icon");
                 return null;
             }
         }
@@ -211,6 +214,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
+                Log.Error(ex, "Could not open the About link at {Url}", url);
                 MessageBox.Show(this, "Could not open the link.\n\n" + ex.Message,
                     "Now Playing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }

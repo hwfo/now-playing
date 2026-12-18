@@ -52,6 +52,7 @@ namespace NowPlaying
         // first occurrence of each state and log it again at most once per throttle interval.
         private readonly LogThrottle _topMostRestoreWarnings = new LogThrottle();
         private readonly LogThrottle _foregroundWarnings = new LogThrottle();
+        private readonly LogThrottle _uiWarnings = new LogThrottle();
 
         // How long after a deactivation hide a tray click still counts as the click that caused
         // it. The click event follows the deactivation by a few milliseconds.
@@ -342,7 +343,7 @@ namespace NowPlaying
             else
             {
                 _foregroundWarnings.LogOnce("foreground",
-                    () => Log.Information("The card could not take the foreground window"));
+                    () => Log.Warning("The card could not take the foreground window"));
             }
         }
 
@@ -381,14 +382,16 @@ namespace NowPlaying
                 _topMostRestoreWarnings.Reset();
                 return;
             }
-            if (NativeMethods.HasTopMostStyle(Handle))
+            bool? hasTopMost = NativeMethods.HasTopMostStyle(Handle);
+            if (hasTopMost == true)
             {
                 // The style is present: the loss state ended, so a new loss logs promptly.
                 _topMostRestoreWarnings.Reset();
                 return;
             }
-            _topMostRestoreWarnings.LogOnce("lost-topmost",
-                () => Log.Information("The card lost its always-on-top window style; restoring it"));
+            if (hasTopMost == false)
+                _topMostRestoreWarnings.LogOnce("lost-topmost",
+                    () => Log.Warning("The card lost its always-on-top window style; restoring it"));
             NativeMethods.ApplyTopMost(Handle);
         }
 
@@ -414,9 +417,14 @@ namespace NowPlaying
                         HideCard();
                     }
                 }));
+                _uiWarnings.ResetCategory("hide");
             }
-            catch
+            catch (InvalidOperationException) when (IsDisposed || Disposing)
             {
+            }
+            catch (Exception ex)
+            {
+                _uiWarnings.Warn("hide", "Could not schedule the card to hide", ex);
             }
         }
 
@@ -1072,9 +1080,14 @@ namespace NowPlaying
                     _deactivatedHideUtc = DateTime.UtcNow;
                     HideCard();
                 }));
+                _uiWarnings.ResetCategory("deactivate");
             }
-            catch
+            catch (InvalidOperationException) when (IsDisposed || Disposing)
             {
+            }
+            catch (Exception ex)
+            {
+                _uiWarnings.Warn("deactivate", "Could not schedule the card to hide after deactivation", ex);
             }
         }
 
@@ -1143,7 +1156,7 @@ namespace NowPlaying
         private void DragMouseDown(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            NativeMethods.ReleaseCapture();
+            NativeMethods.ReleaseDragCapture();
             NativeMethods.SendMessage(Handle, NativeMethods.WmNcLButtonDown,
                 (IntPtr)NativeMethods.HtCaption, IntPtr.Zero);
         }
@@ -1174,7 +1187,7 @@ namespace NowPlaying
             if (handler != null) handler(this, EventArgs.Empty);
         }
 
-        private static Image DecodeCover(byte[] bytes)
+        private Image DecodeCover(byte[] bytes)
         {
             if (bytes == null || bytes.Length == 0) return null;
             try
@@ -1182,12 +1195,14 @@ namespace NowPlaying
                 using (var stream = new MemoryStream(bytes))
                 using (var image = Image.FromStream(stream))
                 {
-                    return new Bitmap(image);
+                    var result = new Bitmap(image);
+                    _uiWarnings.ResetCategory("cover decode");
+                    return result;
                 }
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not decode the album cover");
+                _uiWarnings.Warn("cover decode", "Could not decode the card album cover", ex);
                 return null;
             }
         }

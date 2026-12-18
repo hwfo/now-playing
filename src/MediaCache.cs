@@ -60,6 +60,7 @@ namespace NowPlaying
         private byte[] _hotCoverBytes;
         private long _hotCoverLength;
         private DateTime _hotCoverWriteUtc;
+        private readonly LogThrottle _warnings = new LogThrottle();
 
         public MediaCache(string directory = null)
             : this(directory, new MediaCacheOptions())
@@ -118,8 +119,9 @@ namespace NowPlaying
                 Directory.CreateDirectory(directory);
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
+                Log.Warning(ex, "Could not prepare the media cache at {Path}; using the roaming cache", directory);
                 return false;
             }
         }
@@ -167,9 +169,12 @@ namespace NowPlaying
             try
             {
                 Directory.CreateDirectory(_directory);
+                _warnings.ResetCategory("prepare");
             }
-            catch
+            catch (Exception ex)
             {
+                _warnings.LogOnce(LogThrottle.FailureKey("prepare", ex),
+                    () => Log.Warning(ex, "Could not prepare the media cache at {Path}", _directory));
                 return;
             }
 
@@ -310,15 +315,18 @@ namespace NowPlaying
             List<Entry> rawEntries;
             try
             {
-                if (!File.Exists(_indexPath)) return;
                 string json = File.ReadAllText(_indexPath, Encoding.UTF8);
                 rawEntries = JsonSerializer.Deserialize<List<Entry>>(json);
+            }
+            catch (Exception ex) when (IsMissing(ex))
+            {
+                return;
             }
             catch (Exception ex)
             {
                 // A corrupt or unreadable index must not trigger the orphan sweep: the covers on
                 // disk may still belong to the entries that could not be read.
-                Log.Warning(ex, "Could not load the media cache");
+                SafeFailureLog.Write(Serilog.Events.LogEventLevel.Warning, "Reading the media cache index at " + _indexPath, ex);
                 return;
             }
 
@@ -355,13 +363,14 @@ namespace NowPlaying
                         }
 
                         string sourcePath = CoverPath(coverFile, allowLegacy: true);
-                        if (sourcePath == null || !File.Exists(sourcePath))
+                        long coverLength = sourcePath == null ? 0 : InspectCover(coverFile, allowLegacy: true);
+                        if (coverLength == 0)
                         {
                             entry.CoverFile = null;
                             entry.ContentAddressed = false;
                             changed = true;
                         }
-                        else if (!IsGeneratedCoverFile(coverFile) || !entry.ContentAddressed)
+                        else if (coverLength > 0 && (!IsGeneratedCoverFile(coverFile) || !entry.ContentAddressed))
                         {
                             // Legacy names and stale content-addressed markers are migrated by
                             // copying the bytes to their content-addressed name. The old file is
@@ -450,12 +459,14 @@ namespace NowPlaying
                 File.Move(temp, _indexPath, true);
                 _dirty = false;
                 FlushPendingDeletes();
+                _warnings.ResetCategory("save");
                 return true;
             }
             catch (Exception ex)
             {
                 _dirty = true;
-                Log.Warning(ex, "Could not save the media cache");
+                _warnings.LogOnce(LogThrottle.FailureKey("save", ex),
+                    () => Log.Warning(ex, "Could not save the media cache index at {Path}", _indexPath));
                 return false;
             }
         }
@@ -529,7 +540,6 @@ namespace NowPlaying
         {
             try
             {
-                if (!Directory.Exists(_directory)) return;
                 foreach (string path in Directory.EnumerateFiles(_directory))
                 {
                     string name = Path.GetFileName(path);
@@ -542,6 +552,9 @@ namespace NowPlaying
                     if (IsCoverFileReferenced(name)) continue;
                     TryDeletePath(path);
                 }
+            }
+            catch (DirectoryNotFoundException)
+            {
             }
             catch (Exception ex)
             {
@@ -584,15 +597,19 @@ namespace NowPlaying
             if (path == null) return false;
             try
             {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                    ForgetHotCover(file);
-                }
+                File.Delete(path);
+                ForgetHotCover(file);
+                _warnings.ResetCategory("delete");
                 return true;
             }
-            catch
+            catch (DirectoryNotFoundException)
             {
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _warnings.LogOnce(LogThrottle.FailureKey("delete", ex),
+                    () => Log.Warning(ex, "Could not remove cached cover at {Path}", path));
                 return false;
             }
         }
@@ -602,14 +619,17 @@ namespace NowPlaying
             string name = Path.GetFileName(path);
             try
             {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                    ForgetHotCover(name);
-                }
+                File.Delete(path);
+                ForgetHotCover(name);
+                _warnings.ResetCategory("cleanup");
             }
-            catch
+            catch (DirectoryNotFoundException)
             {
+            }
+            catch (Exception ex)
+            {
+                _warnings.LogOnce(LogThrottle.FailureKey("cleanup", ex),
+                    () => Log.Warning(ex, "Could not remove media cache artifact at {Path}", path));
             }
         }
 
@@ -620,26 +640,32 @@ namespace NowPlaying
             try
             {
                 var disk = new FileInfo(path);
-                if (!disk.Exists)
-                {
-                    ForgetHotCover(file);
-                    return null;
-                }
+                long length = disk.Length;
                 if (_hotCoverBytes != null &&
                     string.Equals(_hotCoverFile, file, StringComparison.OrdinalIgnoreCase) &&
-                    disk.Length == _hotCoverLength &&
+                    length == _hotCoverLength &&
                     disk.LastWriteTimeUtc == _hotCoverWriteUtc)
                 {
+                    _warnings.ResetCategory("read|" + file);
                     return _hotCoverBytes;
                 }
 
                 byte[] bytes = File.ReadAllBytes(path);
+                if (bytes.Length == 0) throw new InvalidDataException("Cached cover is empty");
                 _coverFileReadCount++;
                 RememberHotCover(file, bytes, disk.LastWriteTimeUtc);
+                _warnings.ResetCategory("read|" + file);
                 return bytes;
             }
-            catch
+            catch (Exception ex) when (IsMissing(ex))
             {
+                ForgetHotCover(file);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                _warnings.LogOnce(LogThrottle.FailureKey("read|" + file, ex),
+                    () => Log.Warning(ex, "Could not read the cached cover at {Path}", path));
                 return null;
             }
         }
@@ -653,7 +679,7 @@ namespace NowPlaying
             {
                 Directory.CreateDirectory(_directory);
                 var disk = new FileInfo(path);
-                if (!disk.Exists || disk.Length != bytes.Length)
+                if (ReadCoverLength(disk) != bytes.Length)
                 {
                     string temp = path + ".tmp";
                     File.WriteAllBytes(temp, bytes);
@@ -661,11 +687,13 @@ namespace NowPlaying
                     disk.Refresh();
                 }
                 RememberHotCover(file, bytes, disk.Exists ? disk.LastWriteTimeUtc : DateTime.MinValue);
+                _warnings.ResetCategory("write|" + file);
                 return true;
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not cache an album cover");
+                _warnings.LogOnce(LogThrottle.FailureKey("write|" + file, ex),
+                    () => Log.Warning(ex, "Could not cache an album cover at {Path}", path));
                 return false;
             }
         }
@@ -710,49 +738,44 @@ namespace NowPlaying
 
         private long CoverSize(string file)
         {
-            if (string.IsNullOrEmpty(file)) return 0;
-            string path = CoverPath(file, allowLegacy: true);
-            if (path == null) return 0;
-            try
-            {
-                var disk = new FileInfo(path);
-                return disk.Exists ? disk.Length : 0;
-            }
-            catch
-            {
-                return 0;
-            }
+            return Math.Max(0, InspectCover(file, allowLegacy: true));
         }
 
         private bool HasUsableCoverFile(Entry entry)
         {
-            if (entry == null || string.IsNullOrEmpty(entry.CoverFile)) return false;
-            string path = CoverPath(entry.CoverFile, allowLegacy: false);
-            if (path == null) return false;
-            try
-            {
-                var disk = new FileInfo(path);
-                return disk.Exists && disk.Length > 0;
-            }
-            catch
-            {
-                return false;
-            }
+            return entry != null && InspectCover(entry.CoverFile, allowLegacy: false) > 0;
         }
 
         private bool CoverFileExists(string file, int expectedLength)
         {
-            string path = CoverPath(file, allowLegacy: false);
-            if (path == null) return false;
+            long length = InspectCover(file, allowLegacy: false);
+            return length > 0 && length == expectedLength;
+        }
+
+        private long InspectCover(string file, bool allowLegacy)
+        {
+            string path = CoverPath(file, allowLegacy);
+            if (path == null) return -1;
             try
             {
-                var disk = new FileInfo(path);
-                return disk.Exists && disk.Length == expectedLength;
+                long length = ReadCoverLength(new FileInfo(path));
+                _warnings.ResetCategory("inspect|" + file);
+                return length;
             }
-            catch
+            catch (Exception ex)
             {
-                return false;
+                _warnings.LogOnce(LogThrottle.FailureKey("inspect|" + file, ex),
+                    () => Log.Warning(ex, "Could not inspect the cached cover at {Path}", path));
+                return -1;
             }
+        }
+
+        private static bool IsMissing(Exception ex) => ex is FileNotFoundException || ex is DirectoryNotFoundException;
+
+        private static long ReadCoverLength(FileInfo file)
+        {
+            try { return file.Length; }
+            catch (Exception ex) when (IsMissing(ex)) { return 0; }
         }
 
         // Naming the file after the image bytes means every track that uses the same cover
@@ -899,8 +922,10 @@ namespace NowPlaying
                 if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
                 return full;
             }
-            catch
+            catch (Exception ex)
             {
+                _warnings.LogOnce(LogThrottle.FailureKey("path", ex),
+                    () => Log.Warning(ex, "Could not resolve a cover path in the media cache at {Path}", _directory));
                 return null;
             }
         }

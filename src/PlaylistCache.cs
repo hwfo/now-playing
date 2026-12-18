@@ -159,11 +159,14 @@ namespace NowPlaying
 
                 try
                 {
-                    if (File.Exists(_path)) File.Delete(_path);
+                    File.Delete(_path);
+                }
+                catch (DirectoryNotFoundException)
+                {
                 }
                 catch (Exception ex)
                 {
-                    Log.Warning(ex, "Could not delete the cached playlist list");
+                    Log.Error(ex, "Could not delete the cached playlist list at {Path}", _path);
                 }
             }
         }
@@ -173,7 +176,6 @@ namespace NowPlaying
             _loadFailed = false;
             try
             {
-                if (!File.Exists(_path)) return;
                 string json = File.ReadAllText(_path, Encoding.UTF8);
                 FileModel model = JsonSerializer.Deserialize<FileModel>(json, JsonOptions);
                 if (model == null || model.Playlists == null)
@@ -194,18 +196,27 @@ namespace NowPlaying
                 }
 
                 _fetchedUtc = fetchedUtc;
+                int rejected = 0;
                 foreach (PlaylistInfo playlist in model.Playlists)
                 {
-                    if (playlist == null || string.IsNullOrEmpty(playlist.Id)) continue;
+                    if (playlist == null || string.IsNullOrEmpty(playlist.Id))
+                    {
+                        rejected++;
+                        continue;
+                    }
                     playlist.Name = playlist.Name ?? string.Empty;
                     playlist.OwnerId = playlist.OwnerId ?? string.Empty;
                     playlist.SnapshotId = playlist.SnapshotId ?? string.Empty;
                     _playlists.Add(playlist);
                 }
+                if (rejected > 0) Log.Warning("Ignored {Count} invalid cached playlist entries at {Path}", rejected, _path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not read the cached playlist list");
+                SafeFailureLog.Write(Serilog.Events.LogEventLevel.Warning, "Reading the cached playlist list at " + _path, ex);
                 _loadFailed = true;
                 _playlists = new List<PlaylistInfo>();
                 _fetchedUtc = DateTime.MinValue;
@@ -249,7 +260,7 @@ namespace NowPlaying
                 }
                 catch (Exception ex)
                 {
-                    Log.Warning(ex, "Could not save the playlist list");
+                    Log.Warning(ex, "Could not save the playlist list at {Path}", _path);
                 }
             }
         }

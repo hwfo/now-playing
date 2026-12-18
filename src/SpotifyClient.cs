@@ -164,6 +164,7 @@ namespace NowPlaying
         public string ErrorCode { get; }
 
         public TimeSpan? RetryAfter { get; }
+        public bool AlreadyLogged { get; init; }
     }
 
     internal sealed class SpotifyClient : IDisposable
@@ -254,6 +255,8 @@ namespace NowPlaying
         private readonly AppConfig _config;
         private readonly MediaCache _cache;
         private readonly HttpClient _http;
+        private readonly LogThrottle _warnings = new LogThrottle();
+        private static readonly LogThrottle CallbackWarnings = new LogThrottle();
         private readonly TimeProvider _timeProvider;
         private readonly SemaphoreSlim _tokenGate = new SemaphoreSlim(1, 1);
         // Cancels a callback wait that is still running when the client is disposed. It is not
@@ -497,7 +500,14 @@ namespace NowPlaying
             }
             finally
             {
-                listener.Stop();
+                try
+                {
+                    listener.Stop();
+                }
+                catch (Exception ex)
+                {
+                    CallbackWarnings.WarnSafe("listener stop", "Stopping the Spotify login callback listener", ex);
+                }
             }
         }
 
@@ -527,8 +537,7 @@ namespace NowPlaying
                 if (!string.IsNullOrEmpty(token.Scope)) _config.GrantedScopes = token.Scope;
                 if (!_config.TrySave())
                 {
-                    Log.Error("Could not save the Spotify connection to settings; keeping the previous connection");
-                    throw new InvalidOperationException(
+                        throw new InvalidOperationException(
                         "Could not save the Spotify connection to settings. Check that the settings folder is writable and try again.");
                 }
             }
@@ -593,7 +602,7 @@ namespace NowPlaying
             {
                 for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    await EnsureAccessTokenAsync();
+                    if (!await EnsureAccessTokenAsync()) return null;
                     if (IsRateLimited) return null;
                     using (var request = new HttpRequestMessage(HttpMethod.Get, PlaybackEndpoint))
                     {
@@ -606,6 +615,7 @@ namespace NowPlaying
                         {
                             if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                             {
+                                WarnStatus("playback state retry", response.StatusCode);
                                 _accessToken = null;
                                 _accessTokenExpiresUtc = DateTime.MinValue;
                                 continue;
@@ -613,6 +623,7 @@ namespace NowPlaying
 
                             if (response.StatusCode == HttpStatusCode.NoContent)
                             {
+                                ResetWarnings("playback state");
                                 ResetRateLimit(requestEpoch);
                                 var empty = TrackInfo.Empty();
                                 empty.Source = "api";
@@ -628,14 +639,19 @@ namespace NowPlaying
 
                             if (!response.IsSuccessStatusCode)
                             {
-                                Log.Warning("Spotify returned HTTP {StatusCode} for playback state", (int)response.StatusCode);
+                                WarnStatus("playback state", response.StatusCode);
                                 return null;
                             }
 
                             string json = await response.Content.ReadAsStringAsync();
                             ResetRateLimit(requestEpoch);
-                            TrackInfo info = ParseNowPlaying(json);
-                            if (info == null) return TrackInfo.Empty();
+                            TrackInfo info = ParseNowPlaying(json, out bool valid);
+                            if (!valid)
+                            {
+                                WarnMalformed("playback state");
+                                return null;
+                            }
+                            ResetWarnings("playback state");
                             info.Source = "api";
                             if (!CanControlPlayback)
                             {
@@ -662,7 +678,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Spotify currently-playing request failed");
+                WarnRequestFailure("playback state", ex);
             }
 
             return null;
@@ -701,7 +717,7 @@ namespace NowPlaying
 
             try
             {
-                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, QueueEndpoint))
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, QueueEndpoint, "reading the playback queue"))
                 {
                     if (response == null || !response.IsSuccessStatusCode)
                     {
@@ -711,12 +727,15 @@ namespace NowPlaying
 
                     string json = await response.Content.ReadAsStringAsync();
                     ResetRateLimit(requestEpoch);
-                    return ParseQueueNext(json);
+                    TrackInfo next = ParseQueueNext(json, out bool valid);
+                    if (valid) ResetWarnings("reading the playback queue");
+                    else WarnMalformed("reading the playback queue");
+                    return next;
                 }
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not read the Spotify playback queue");
+                WarnRequestFailure("reading the playback queue", ex);
                 return null;
             }
         }
@@ -751,7 +770,7 @@ namespace NowPlaying
             {
                 for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    await EnsureAccessTokenAsync();
+                    if (!await EnsureAccessTokenAsync()) return PlayerCommandOutcome.RateLimited;
                     if (IsRateLimited) return PlayerCommandOutcome.RateLimited;
                     using (var request = new HttpRequestMessage(method, PlayerEndpoint + "/" + action))
                     {
@@ -767,6 +786,7 @@ namespace NowPlaying
                         {
                             if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                             {
+                                WarnStatus(action + " retry", response.StatusCode);
                                 _accessToken = null;
                                 _accessTokenExpiresUtc = DateTime.MinValue;
                                 continue;
@@ -775,19 +795,18 @@ namespace NowPlaying
                             if ((int)response.StatusCode == 429)
                             {
                                 ApplyRateLimit(response);
-                                Log.Warning("Spotify rate limited the {Command} command", action);
                                 return PlayerCommandOutcome.RateLimited;
                             }
 
                             PlayerCommandOutcome outcome = ClassifyPlayerCommand(response.StatusCode);
                             if (outcome == PlayerCommandOutcome.Accepted)
                             {
+                                ResetWarnings(action);
                                 ResetRateLimit(requestEpoch);
                                 return outcome;
                             }
 
-                            Log.Warning("Spotify returned HTTP {StatusCode} for the {Command} command: {Detail} ({Outcome})",
-                                (int)response.StatusCode, action, await ReadCommandErrorAsync(response), outcome);
+                            WarnStatus(action, response.StatusCode, Serilog.Events.LogEventLevel.Error);
                             return outcome;
                         }
                     }
@@ -795,7 +814,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Spotify playback command failed");
+                WarnRequestFailure(action, ex, Serilog.Events.LogEventLevel.Error);
                 return IsRateLimited ? PlayerCommandOutcome.RateLimited : PlayerCommandOutcome.Rejected;
             }
 
@@ -805,14 +824,14 @@ namespace NowPlaying
         // Shared request path for the library and playlist endpoints. A stale token is refreshed
         // once and the request repeated, like the playback commands do.
         private async Task<HttpResponseMessage> SendAuthorizedAsync(HttpMethod method, string url,
-            string jsonBody = null)
+            string operation, string jsonBody = null)
         {
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 // A concurrent 429 or token-endpoint backoff may have started after the caller's
                 // entry check; fail fast instead of sending another request.
                 if (IsRateLimited) return null;
-                await EnsureAccessTokenAsync();
+                if (!await EnsureAccessTokenAsync()) return null;
                 if (IsRateLimited) return null;
                 using (var request = new HttpRequestMessage(method, url))
                 {
@@ -826,6 +845,7 @@ namespace NowPlaying
                     HttpResponseMessage response = await _http.SendAsync(request);
                     if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                     {
+                        WarnStatus(operation + " retry", response.StatusCode);
                         response.Dispose();
                         _accessToken = null;
                         _accessTokenExpiresUtc = DateTime.MinValue;
@@ -839,7 +859,7 @@ namespace NowPlaying
         }
 
         private SpotifyActionOutcome ClassifyAction(HttpResponseMessage response, string action,
-            long requestEpoch)
+            long requestEpoch, bool mutation = false)
         {
             if (response == null)
             {
@@ -847,15 +867,17 @@ namespace NowPlaying
             }
             if (response.IsSuccessStatusCode)
             {
+                _warnings.ResetCategory(action + " status");
                 ResetRateLimit(requestEpoch);
                 return SpotifyActionOutcome.Accepted;
             }
             if ((int)response.StatusCode == 429)
             {
                 ApplyRateLimit(response);
-                Log.Warning("Spotify rate limited {Action}", action);
                 return SpotifyActionOutcome.RateLimited;
             }
+            WarnStatus(action, response.StatusCode,
+                mutation ? Serilog.Events.LogEventLevel.Error : Serilog.Events.LogEventLevel.Warning);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 return SpotifyActionOutcome.NotConnected;
@@ -864,9 +886,40 @@ namespace NowPlaying
             {
                 return SpotifyActionOutcome.MissingPermission;
             }
-            Log.Warning("Spotify returned HTTP {StatusCode} while {Action}",
-                (int)response.StatusCode, action);
             return SpotifyActionOutcome.Rejected;
+        }
+
+        private void WarnStatus(string operation, HttpStatusCode status,
+            Serilog.Events.LogEventLevel level = Serilog.Events.LogEventLevel.Warning)
+        {
+            _warnings.LogOnce(operation + " status|" + (int)status,
+                () => Log.Write(level, "Spotify returned HTTP {StatusCode} while {Operation}", (int)status, operation));
+        }
+
+        private void WarnMalformed(string operation, string reason = "unexpected response shape")
+        {
+            _warnings.LogOnce(operation + " malformed|" + reason,
+                () => Log.Warning("Invalid Spotify response while {Operation}: {Reason}", operation, reason));
+        }
+
+        private void ResetWarnings(string operation)
+        {
+            _warnings.ResetCategory(operation);
+            _warnings.ResetCategory(operation + " status");
+            _warnings.ResetCategory(operation + " retry status");
+            _warnings.ResetCategory(operation + " malformed");
+        }
+
+        private static bool IsAlreadyReportedTokenFailure(Exception ex) =>
+            ex is TokenRequestException tokenFailure && tokenFailure.AlreadyLogged;
+
+        private void WarnRequestFailure(string operation, Exception ex,
+            Serilog.Events.LogEventLevel level = Serilog.Events.LogEventLevel.Warning)
+        {
+            if (IsAlreadyReportedTokenFailure(ex) ||
+                (_disposeCts.IsCancellationRequested && ex is OperationCanceledException or ObjectDisposedException)) return;
+            _warnings.LogOnce(LogThrottle.FailureKey(operation, ex),
+                () => SafeFailureLog.Write(level, "Spotify: " + operation, ex));
         }
 
         // Spotify replaced the per-type save/remove and playlist-track endpoints in February 2026.
@@ -888,7 +941,7 @@ namespace NowPlaying
             {
                 using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get,
                            ApiEndpoint + "/me/library/contains?uris=" +
-                           Uri.EscapeDataString(LibraryUri(trackId))))
+                       Uri.EscapeDataString(LibraryUri(trackId)), "reading the Liked Songs state"))
                 {
                     if (response == null || !response.IsSuccessStatusCode)
                     {
@@ -900,16 +953,19 @@ namespace NowPlaying
                     using (JsonDocument document = JsonDocument.Parse(json))
                     {
                         JsonElement root = document.RootElement;
-                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() == 1 &&
+                            root[0].ValueKind is JsonValueKind.True or JsonValueKind.False)
                         {
+                            ResetWarnings("reading the Liked Songs state");
                             return root[0].ValueKind == JsonValueKind.True;
                         }
+                        WarnMalformed("reading the Liked Songs state");
                     }
                 }
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not read the Liked Songs state");
+                WarnRequestFailure("reading the Liked Songs state", ex);
             }
 
             return null;
@@ -926,16 +982,18 @@ namespace NowPlaying
             {
                 string url = ApiEndpoint + "/me/library?uris=" +
                              Uri.EscapeDataString(LibraryUri(trackId));
+                string operation = saved ? "saving a track" : "removing a saved track";
                 using (HttpResponseMessage response = await SendAuthorizedAsync(
-                           saved ? HttpMethod.Put : HttpMethod.Delete, url))
+                           saved ? HttpMethod.Put : HttpMethod.Delete, url, operation))
                 {
-                    return ClassifyAction(response, saved ? "saving a track" : "removing a saved track",
-                        requestEpoch);
+                    SpotifyActionOutcome outcome = ClassifyAction(response, operation, requestEpoch, mutation: true);
+                    if (outcome == SpotifyActionOutcome.Accepted) ResetWarnings(operation);
+                    return outcome;
                 }
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Could not update Liked Songs");
+                WarnRequestFailure(saved ? "saving a track" : "removing a saved track", ex, Serilog.Events.LogEventLevel.Error);
                 return IsRateLimited ? SpotifyActionOutcome.RateLimited : SpotifyActionOutcome.Rejected;
             }
         }
@@ -997,7 +1055,7 @@ namespace NowPlaying
             try
             {
                 string url = ApiEndpoint + "/search?type=track&limit=10&q=" + Uri.EscapeDataString(query);
-                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, url))
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, url, "searching for a track"))
                 {
                     if (response == null || !response.IsSuccessStatusCode)
                     {
@@ -1006,12 +1064,15 @@ namespace NowPlaying
                     }
 
                     string json = await response.Content.ReadAsStringAsync();
-                    return PickBestMatch(card, ParseSearchTracks(json));
+                    List<TrackInfo> tracks = ParseSearchTracks(json, out bool valid);
+                    if (valid) ResetWarnings("searching for a track");
+                    else WarnMalformed("searching for a track");
+                    return PickBestMatch(card, tracks);
                 }
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not search Spotify for the current track");
+                WarnRequestFailure("searching for a track", ex);
                 return null;
             }
         }
@@ -1052,7 +1113,7 @@ namespace NowPlaying
                         return null;
                     }
 
-                    using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, url))
+                    using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, url, "listing playlists"))
                     {
                         if (response == null || !response.IsSuccessStatusCode)
                         {
@@ -1062,7 +1123,11 @@ namespace NowPlaying
 
                         string json = await response.Content.ReadAsStringAsync();
                         PlaylistPage parsed = ParsePlaylistPage(json, userId);
-                        if (parsed == null) return null;
+                        if (parsed == null || parsed.InvalidRows)
+                        {
+                            WarnMalformed("listing playlists");
+                            return null;
+                        }
                         playlists.AddRange(parsed.Items);
                         url = parsed.NextUrl;
                     }
@@ -1072,11 +1137,12 @@ namespace NowPlaying
                 {
                     return string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase);
                 });
+                ResetWarnings("listing playlists");
                 return playlists;
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not list the Spotify playlists");
+                WarnRequestFailure("listing playlists", ex);
                 return null;
             }
         }
@@ -1100,7 +1166,7 @@ namespace NowPlaying
             long requestEpoch = CaptureRateLimitEpoch();
             try
             {
-                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, ApiEndpoint + "/me"))
+                using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, ApiEndpoint + "/me", "reading the Spotify profile"))
                 {
                     if (response == null || !response.IsSuccessStatusCode)
                     {
@@ -1111,13 +1177,16 @@ namespace NowPlaying
                     string json = await response.Content.ReadAsStringAsync();
                     using (JsonDocument document = JsonDocument.Parse(json))
                     {
-                        return ReadString(document.RootElement, "id");
+                        string id = ReadString(document.RootElement, "id");
+                        if (string.IsNullOrEmpty(id)) WarnMalformed("reading the Spotify profile");
+                        else ResetWarnings("reading the Spotify profile");
+                        return id;
                     }
                 }
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not read the Spotify profile");
+                WarnRequestFailure("reading the Spotify profile", ex);
                 return null;
             }
         }
@@ -1136,20 +1205,21 @@ namespace NowPlaying
             {
                 string body = JsonSerializer.Serialize(new { uris = new[] { LibraryUri(trackId) } });
                 using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Post,
-                           ApiEndpoint + "/playlists/" + Uri.EscapeDataString(playlistId) + "/items", body))
+                           ApiEndpoint + "/playlists/" + Uri.EscapeDataString(playlistId) + "/items", "adding a track to a playlist", body))
                 {
                     SpotifyActionOutcome outcome = ClassifyAction(response, "adding a track to a playlist",
-                        requestEpoch);
+                        requestEpoch, mutation: true);
                     if (outcome != SpotifyActionOutcome.Accepted)
                     {
                         return new PlaylistMutationResult(outcome, null);
                     }
+                    ResetWarnings("adding a track to a playlist");
                     return new PlaylistMutationResult(outcome, await ReadPlaylistSnapshotIdAsync(response));
                 }
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Could not add a track to the playlist");
+                WarnRequestFailure("adding a track to a playlist", ex, Serilog.Events.LogEventLevel.Error);
                 return new PlaylistMutationResult(
                     IsRateLimited ? SpotifyActionOutcome.RateLimited : SpotifyActionOutcome.Rejected, null);
             }
@@ -1174,20 +1244,21 @@ namespace NowPlaying
                     items = new[] { new { uri = LibraryUri(trackId) } }
                 });
                 using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Delete,
-                           ApiEndpoint + "/playlists/" + Uri.EscapeDataString(playlistId) + "/items", body))
+                           ApiEndpoint + "/playlists/" + Uri.EscapeDataString(playlistId) + "/items", "removing a track from a playlist", body))
                 {
                     SpotifyActionOutcome outcome = ClassifyAction(response, "removing a track from a playlist",
-                        requestEpoch);
+                        requestEpoch, mutation: true);
                     if (outcome != SpotifyActionOutcome.Accepted)
                     {
                         return new PlaylistMutationResult(outcome, null);
                     }
+                    ResetWarnings("removing a track from a playlist");
                     return new PlaylistMutationResult(outcome, await ReadPlaylistSnapshotIdAsync(response));
                 }
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Could not remove a track from the playlist");
+                WarnRequestFailure("removing a track from a playlist", ex, Serilog.Events.LogEventLevel.Error);
                 return new PlaylistMutationResult(
                     IsRateLimited ? SpotifyActionOutcome.RateLimited : SpotifyActionOutcome.Rejected, null);
             }
@@ -1196,7 +1267,7 @@ namespace NowPlaying
         // Spotify's playlist-items add/remove responses report the playlist's new snapshot_id.
         // An empty body, a missing field or a malformed body is not an action failure: the change
         // was accepted, but the caller has no new snapshot and must re-read the playlist.
-        private static async Task<string> ReadPlaylistSnapshotIdAsync(HttpResponseMessage response)
+        private async Task<string> ReadPlaylistSnapshotIdAsync(HttpResponseMessage response)
         {
             try
             {
@@ -1206,14 +1277,21 @@ namespace NowPlaying
                 using (JsonDocument document = JsonDocument.Parse(json))
                 {
                     JsonElement root = document.RootElement;
-                    if (root.ValueKind != JsonValueKind.Object) return null;
+                    if (root.ValueKind != JsonValueKind.Object ||
+                        (root.TryGetProperty("snapshot_id", out JsonElement snapshot) &&
+                         snapshot.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)))
+                    {
+                        WarnMalformed("reading a playlist mutation snapshot");
+                        return null;
+                    }
                     string snapshotId = ReadString(root, "snapshot_id");
+                    ResetWarnings("reading a playlist mutation snapshot");
                     return string.IsNullOrEmpty(snapshotId) ? null : snapshotId;
                 }
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not read the playlist snapshot from the change response");
+                WarnRequestFailure("reading a playlist mutation snapshot", ex);
                 return null;
             }
         }
@@ -1294,11 +1372,13 @@ namespace NowPlaying
                     await Task.Delay(TimeSpan.FromMilliseconds(1500), _timeProvider);
                 }
 
+                if (truncated) WarnMalformed("reading a playlist", "incomplete pagination");
+                else if (complete) ResetWarnings("reading a playlist");
                 return new PlaylistTrackIdsResult(ids, complete, truncated);
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not read the tracks of a playlist");
+                WarnRequestFailure("reading a playlist", ex);
                 return null;
             }
         }
@@ -1323,18 +1403,19 @@ namespace NowPlaying
             HttpResponseMessage response;
             if (scanState != null && scanState.UseUnfiltered)
             {
-                response = await SendAuthorizedAsync(HttpMethod.Get, baseUrl);
+                response = await SendAuthorizedAsync(HttpMethod.Get, baseUrl, "reading a playlist");
             }
             else
             {
                 response = await SendAuthorizedAsync(HttpMethod.Get,
-                    baseUrl + "&fields=" + Uri.EscapeDataString(fields));
+                    baseUrl + "&fields=" + Uri.EscapeDataString(fields), "reading a playlist");
                 if (response != null && response.StatusCode == HttpStatusCode.BadRequest)
                 {
+                    WarnStatus("reading filtered playlist items; retrying without a fields filter", response.StatusCode);
                     response.Dispose();
                     if (scanState != null) scanState.UseUnfiltered = true;
                     _playlistItemsUnfiltered = true;
-                    response = await SendAuthorizedAsync(HttpMethod.Get, baseUrl);
+                    response = await SendAuthorizedAsync(HttpMethod.Get, baseUrl, "reading a playlist");
                 }
             }
 
@@ -1347,7 +1428,10 @@ namespace NowPlaying
                 }
 
                 string json = await response.Content.ReadAsStringAsync();
-                return ParsePlaylistItemsPage(json);
+                PlaylistItemsPage page = ParsePlaylistItemsPage(json);
+                if (page != null && !page.InvalidRows) return page;
+                WarnMalformed("reading a playlist");
+                return null;
             }
         }
 
@@ -1355,6 +1439,7 @@ namespace NowPlaying
         {
             public int Total { get; set; } = -1;
             public int ItemCount { get; set; }
+            public bool InvalidRows { get; set; }
             public List<string> TrackIds { get; } = new List<string>();
         }
 
@@ -1368,12 +1453,12 @@ namespace NowPlaying
             {
                 JsonElement root = document.RootElement;
                 var page = new PlaylistItemsPage();
-                if (root.ValueKind != JsonValueKind.Object) return page;
+                if (root.ValueKind != JsonValueKind.Object) return null;
 
                 page.Total = ReadInt(root, "total", -1);
                 JsonElement items;
-                bool hasItems = root.TryGetProperty("items", out items) &&
-                                items.ValueKind == JsonValueKind.Array &&
+                bool hasItemsArray = root.TryGetProperty("items", out items) && items.ValueKind == JsonValueKind.Array;
+                bool hasItems = hasItemsArray &&
                                 items.GetArrayLength() > 0;
                 if (!hasItems)
                 {
@@ -1383,14 +1468,21 @@ namespace NowPlaying
                     if (!root.TryGetProperty("tracks", out items) ||
                         items.ValueKind != JsonValueKind.Array)
                     {
-                        return page;
+                        return hasItemsArray || (page.Total == 0 &&
+                            !root.TryGetProperty("items", out _) && !root.TryGetProperty("tracks", out _))
+                            ? page : null;
                     }
                 }
 
                 foreach (JsonElement item in items.EnumerateArray())
                 {
                     page.ItemCount++;
-                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    if (item.ValueKind == JsonValueKind.Null) continue;
+                    if (item.ValueKind != JsonValueKind.Object)
+                    {
+                        page.InvalidRows = true;
+                        continue;
+                    }
 
                     JsonElement track;
                     bool found = item.TryGetProperty("item", out track) &&
@@ -1400,10 +1492,15 @@ namespace NowPlaying
                         found = item.TryGetProperty("track", out track) &&
                                 track.ValueKind == JsonValueKind.Object;
                     }
-                    if (!found) continue;
+                    if (!found)
+                    {
+                        if (track.ValueKind != JsonValueKind.Null &&
+                            (!item.TryGetProperty("item", out track) || track.ValueKind != JsonValueKind.Null))
+                            page.InvalidRows = true;
+                        continue;
+                    }
 
                     string id = ReadString(track, "id");
-                    if (string.IsNullOrEmpty(id)) continue;
                     if (ReadBool(item, "is_local", false) || ReadBool(track, "is_local", false)) continue;
 
                     string type = ReadString(track, "type");
@@ -1414,6 +1511,11 @@ namespace NowPlaying
                         continue;
                     }
 
+                    if (string.IsNullOrEmpty(id))
+                    {
+                        page.InvalidRows = true;
+                        continue;
+                    }
                     page.TrackIds.Add(id);
                 }
 
@@ -1425,6 +1527,7 @@ namespace NowPlaying
         {
             public List<PlaylistInfo> Items { get; } = new List<PlaylistInfo>();
             public string NextUrl { get; set; }
+            public bool InvalidRows { get; set; }
         }
 
         // Only playlists the user can add to are kept: their own and collaborative ones.
@@ -1437,23 +1540,28 @@ namespace NowPlaying
             {
                 JsonElement root = document.RootElement;
                 var page = new PlaylistPage();
-                if (root.ValueKind != JsonValueKind.Object) return page;
+                if (root.ValueKind != JsonValueKind.Object) return null;
 
-                if (root.TryGetProperty("next", out JsonElement next) && next.ValueKind == JsonValueKind.String)
+                if (root.TryGetProperty("next", out JsonElement next))
                 {
-                    page.NextUrl = next.GetString();
+                    if (next.ValueKind == JsonValueKind.String) page.NextUrl = next.GetString();
+                    else if (next.ValueKind != JsonValueKind.Null) return null;
                 }
 
                 if (!root.TryGetProperty("items", out JsonElement items) || items.ValueKind != JsonValueKind.Array)
                 {
-                    return page;
+                    return null;
                 }
 
                 foreach (JsonElement playlist in items.EnumerateArray())
                 {
-                    if (playlist.ValueKind != JsonValueKind.Object) continue;
+                    if (playlist.ValueKind == JsonValueKind.Null) continue;
                     string id = ReadString(playlist, "id");
-                    if (string.IsNullOrEmpty(id)) continue;
+                    if (string.IsNullOrEmpty(id))
+                    {
+                        page.InvalidRows = true;
+                        continue;
+                    }
 
                     string ownerId = string.Empty;
                     if (playlist.TryGetProperty("owner", out JsonElement owner) &&
@@ -1482,14 +1590,19 @@ namespace NowPlaying
         }
 
         internal static List<TrackInfo> ParseSearchTracks(string json)
+            => ParseSearchTracks(json, out _);
+
+        private static List<TrackInfo> ParseSearchTracks(string json, out bool valid)
         {
+            valid = false;
             var tracks = new List<TrackInfo>();
             if (string.IsNullOrEmpty(json)) return tracks;
 
             using (JsonDocument document = JsonDocument.Parse(json))
             {
                 JsonElement root = document.RootElement;
-                if (!root.TryGetProperty("tracks", out JsonElement container) ||
+                if (root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("tracks", out JsonElement container) ||
                     container.ValueKind != JsonValueKind.Object ||
                     !container.TryGetProperty("items", out JsonElement items) ||
                     items.ValueKind != JsonValueKind.Array)
@@ -1497,11 +1610,15 @@ namespace NowPlaying
                     return tracks;
                 }
 
+                valid = true;
                 foreach (JsonElement item in items.EnumerateArray())
                 {
-                    if (item.ValueKind != JsonValueKind.Object) continue;
                     string id = ReadString(item, "id");
-                    if (string.IsNullOrEmpty(id)) continue;
+                    if (string.IsNullOrEmpty(id))
+                    {
+                        valid = false;
+                        continue;
+                    }
                     tracks.Add(new TrackInfo
                     {
                         HasSession = true,
@@ -1974,43 +2091,6 @@ namespace NowPlaying
             }
         }
 
-        private static async Task<string> ReadCommandErrorAsync(HttpResponseMessage response)
-        {
-            try
-            {
-                string json = await response.Content.ReadAsStringAsync();
-                if (string.IsNullOrWhiteSpace(json)) return "no details";
-
-                using (JsonDocument document = JsonDocument.Parse(json))
-                {
-                    JsonElement root = document.RootElement;
-                    if (root.ValueKind == JsonValueKind.Object &&
-                        root.TryGetProperty("error", out JsonElement error))
-                    {
-                        if (error.ValueKind == JsonValueKind.Object)
-                        {
-                            string message = ReadString(error, "message");
-                            string reason = ReadString(error, "reason");
-                            if (!string.IsNullOrEmpty(message) && !string.IsNullOrEmpty(reason))
-                            {
-                                return message + " (" + reason + ")";
-                            }
-                            if (!string.IsNullOrEmpty(message)) return message;
-                            if (!string.IsNullOrEmpty(reason)) return reason;
-                        }
-                        else if (error.ValueKind == JsonValueKind.String)
-                        {
-                            return error.GetString() ?? "no details";
-                        }
-                    }
-                }
-            }
-            catch
-            {
-            }
-            return "no details";
-        }
-
         private async Task<byte[]> GetCoverAsync(string url)
         {
             if (string.Equals(url, _cachedCoverUrl, StringComparison.Ordinal) && _cachedCoverBytes != null)
@@ -2038,7 +2118,7 @@ namespace NowPlaying
             {
                 if (!Uri.TryCreate(url, UriKind.Absolute, out Uri current) || !IsAllowedCoverUri(current))
                 {
-                    Log.Warning("Ignoring a cover URL outside the allowed public HTTPS hosts");
+                    WarnMalformed("downloading a cover", "URL outside allowed public HTTPS hosts");
                     return null;
                 }
 
@@ -2053,43 +2133,57 @@ namespace NowPlaying
                             statusCode == 307 || statusCode == 308)
                         {
                             Uri location = response.Headers.Location;
-                            if (location == null) return null;
+                            if (location == null)
+                            {
+                                WarnMalformed("downloading a cover", "redirect has no target");
+                                return null;
+                            }
                             if (!location.IsAbsoluteUri)
                             {
                                 location = new Uri(current, location);
                             }
                             if (!IsAllowedCoverUri(location))
                             {
-                                Log.Warning("Ignoring a cover redirect outside the allowed public HTTPS hosts");
+                                WarnMalformed("downloading a cover", "redirect outside allowed public HTTPS hosts");
                                 return null;
                             }
                             if (redirect == MaxCoverRedirects)
                             {
-                                Log.Warning("Ignoring a cover redirect chain longer than {MaxRedirects}",
-                                    MaxCoverRedirects);
+                                WarnMalformed("downloading a cover", "too many redirects");
                                 return null;
                             }
                             current = location;
                             continue;
                         }
 
-                        if (!response.IsSuccessStatusCode) return null;
-                        if (response.Content == null) return null;
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            WarnStatus("downloading a cover", response.StatusCode);
+                            return null;
+                        }
+                        if (response.Content == null)
+                        {
+                            WarnMalformed("downloading a cover", "missing cover body");
+                            return null;
+                        }
                         long? length = response.Content.Headers.ContentLength;
                         if (length.HasValue && length.Value > MaxCoverBytes)
                         {
-                            Log.Warning("Spotify cover is larger than {MaxBytes} bytes; skipping it",
-                                MaxCoverBytes);
+                            WarnMalformed("downloading a cover", "cover exceeds byte limit");
                             return null;
                         }
-                        return await ReadCoverBytesAsync(response.Content);
+                        byte[] bytes = await ReadCoverBytesAsync(response.Content);
+                        if (bytes == null) WarnMalformed("downloading a cover", "cover exceeds byte limit");
+                        else if (bytes.Length == 0) WarnMalformed("downloading a cover", "empty cover body");
+                        else ResetWarnings("downloading a cover");
+                        return bytes;
                     }
                 }
                 return null;
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not download the Spotify cover");
+                WarnRequestFailure("downloading a cover", ex);
                 return null;
             }
         }
@@ -2108,8 +2202,6 @@ namespace NowPlaying
                     if (read == 0) break;
                     if (memory.Length + read > MaxCoverBytes)
                     {
-                        Log.Warning("Spotify cover is larger than {MaxBytes} bytes; skipping it",
-                            MaxCoverBytes);
                         return null;
                     }
                     memory.Write(buffer, 0, read);
@@ -2327,7 +2419,7 @@ namespace NowPlaying
             return null;
         }
 
-        private async Task EnsureAccessTokenAsync()
+        private async Task<bool> EnsureAccessTokenAsync()
         {
             if (!string.IsNullOrEmpty(_accessToken) && UtcNow < _accessTokenExpiresUtc)
             {
@@ -2336,7 +2428,7 @@ namespace NowPlaying
                     throw new InvalidOperationException(
                         "Spotify credentials could not be saved. Check that the settings folder is writable and try again.");
                 }
-                return;
+                return true;
             }
 
             TokenRequestException failure = null;
@@ -2352,14 +2444,14 @@ namespace NowPlaying
                         throw new InvalidOperationException(
                             "Spotify credentials could not be saved. Check that the settings folder is writable and try again.");
                     }
-                    return;
+                    return true;
                 }
 
                 // Another caller may have hit a token-endpoint 429/5xx while this one waited for the
                 // gate; fail fast instead of sending another token request.
                 if (IsTokenBackedOff)
                 {
-                    throw new InvalidOperationException("Spotify login refresh is temporarily backed off. Try again shortly.");
+                    return false;
                 }
 
                 string refreshToken = _config.GetRefreshToken();
@@ -2389,7 +2481,7 @@ namespace NowPlaying
                         Log.Warning("Spotify refresh token was rejected ({Kind}, HTTP {StatusCode}); cleared it and require reconnect",
                             ex.Kind, (int)ex.StatusCode);
                         notifyConnectionChanged = true;
-                        failure = new TokenRequestException(reason, ex.Kind, ex.StatusCode, ex.ErrorCode, null);
+                        failure = new TokenRequestException(reason, ex.Kind, ex.StatusCode, ex.ErrorCode, null) { AlreadyLogged = true };
                     }
                     else
                     {
@@ -2397,14 +2489,17 @@ namespace NowPlaying
                         Log.Warning("Spotify login request failed ({Kind}, HTTP {StatusCode}); backing off for {Seconds} seconds",
                             ex.Kind, (int)ex.StatusCode, seconds);
                         failure = new TokenRequestException(RefreshFailureMessage(ex), ex.Kind, ex.StatusCode,
-                            ex.ErrorCode, ex.RetryAfter);
+                            ex.ErrorCode, ex.RetryAfter) { AlreadyLogged = true };
                     }
                 }
                 catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException || ex is IOException)
                 {
+                    if (ex is OperationCanceledException && _disposeCts.IsCancellationRequested) throw;
                     int seconds = ApplyTokenBackoff(null);
-                    Log.Warning("Spotify login request failed; backing off for {Seconds} seconds", seconds);
-                    throw new InvalidOperationException("Could not reach Spotify to refresh the login. Retrying later.", ex);
+                    SafeFailureLog.Write(Serilog.Events.LogEventLevel.Warning,
+                        $"Refreshing Spotify login; backing off for {seconds} seconds", ex);
+                    throw new TokenRequestException("Could not reach Spotify to refresh the login. Retrying later.",
+                        TokenErrorKind.Rejected, 0, string.Empty, null, ex) { AlreadyLogged = true };
                 }
 
                 if (failure == null)
@@ -2447,6 +2542,7 @@ namespace NowPlaying
 
             if (notifyConnectionChanged) OnConnectionChanged();
             if (failure != null) throw failure;
+            return true;
         }
 
         // Clears the unusable refresh token while preserving the client ID/config, persists that
@@ -2537,7 +2633,8 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Warning("A Spotify connection-change handler failed ({ExceptionType})", ex.GetType().Name);
+                SafeFailureLog.Write(Serilog.Events.LogEventLevel.Warning,
+                    "Notifying a Spotify connection-change handler", ex);
             }
         }
 
@@ -2585,11 +2682,13 @@ namespace NowPlaying
                     string errorCode = ReadSpotifyErrorCode(json);
                     TokenErrorKind kind = ClassifyTokenFailure(response.StatusCode, errorCode);
                     TimeSpan? retryAfter = ReadRetryAfterDelay(response.Headers.RetryAfter, _timeProvider.GetUtcNow());
-                    string errorText = ReadSpotifyError(json);
-                    if (string.Equals(errorText, "unknown error", StringComparison.Ordinal))
+                    string errorText = kind switch
                     {
-                        errorText = "HTTP " + (int)response.StatusCode;
-                    }
+                        TokenErrorKind.InvalidGrant => "invalid_grant",
+                        TokenErrorKind.InvalidClient => "invalid_client",
+                        TokenErrorKind.UnauthorizedClient => "unauthorized_client",
+                        _ => "HTTP " + (int)response.StatusCode
+                    };
                     throw new TokenRequestException("Spotify rejected the login: " + errorText,
                         kind, response.StatusCode, errorCode, retryAfter);
                 }
@@ -2716,7 +2815,7 @@ namespace NowPlaying
                     {
                         throw LoginCallbackStopped(cancellationToken);
                     }
-                    catch (ObjectDisposedException)
+                    catch (ObjectDisposedException) when (overallToken.IsCancellationRequested)
                     {
                         throw LoginCallbackStopped(cancellationToken);
                     }
@@ -2780,16 +2879,20 @@ namespace NowPlaying
 
                         // The client was idle or too slow on this connection. Reject it and keep
                         // waiting for the real callback.
+                        CallbackWarnings.LogOnce("callback read|timeout",
+                            () => Log.Warning("Timed out reading a Spotify login callback connection"));
                         await TryWriteCallbackResponseAsync(stream, 400, "Bad request.",
                             CallbackTextContentType, connectionTimeout, cancellationToken);
                         return null;
                     }
-                    catch (IOException)
+                    catch (IOException ex)
                     {
+                        CallbackWarnings.WarnSafe("callback read", "Reading the Spotify login callback", ex);
                         return null;
                     }
-                    catch (SocketException)
+                    catch (SocketException ex)
                     {
+                        CallbackWarnings.WarnSafe("callback read", "Reading the Spotify login callback", ex);
                         return null;
                     }
                 }
@@ -2798,6 +2901,8 @@ namespace NowPlaying
                 {
                     // The client closed before sending a complete request, or the request line or
                     // headers exceeded the limits. A best-effort 400 is harmless when it is gone.
+                    CallbackWarnings.LogOnce("callback read|incomplete",
+                        () => Log.Warning("Ignored an incomplete or oversized Spotify login callback request"));
                     await TryWriteCallbackResponseAsync(stream, 400, "Bad request.",
                         CallbackTextContentType, connectionTimeout, cancellationToken);
                     return null;
@@ -2806,12 +2911,17 @@ namespace NowPlaying
                 OAuthCallbackRequest request = ParseOAuthCallbackRequest(head, expectedState);
                 if (!request.IsTerminal)
                 {
+                    if (request.StatusCode == 400)
+                        CallbackWarnings.LogOnce("callback parse|rejected",
+                            () => Log.Warning("Rejected a malformed or mismatched Spotify login callback request"));
                     string rejection = request.StatusCode == 404 ? "Not found." : "Bad request.";
                     await TryWriteCallbackResponseAsync(stream, request.StatusCode, rejection,
                         CallbackTextContentType, connectionTimeout, cancellationToken);
                     return null;
                 }
 
+                CallbackWarnings.ResetCategory("callback read");
+                CallbackWarnings.ResetCategory("callback parse");
                 if (request.Kind != OAuthCallbackKind.CodeReceived)
                 {
                     await TryWriteCallbackResponseAsync(stream, 200, CallbackFailureHtml,
@@ -3029,11 +3139,17 @@ namespace NowPlaying
                 {
                     writeCts.CancelAfter(timeout);
                     await WriteCallbackResponseAsync(stream, statusCode, body, contentType, writeCts.Token);
+                    if (statusCode == 200) CallbackWarnings.ResetCategory("callback write");
                 }
+            }
+            catch (Exception ex) when (cancellationToken.IsCancellationRequested &&
+                                       ex is OperationCanceledException or ObjectDisposedException)
+            {
             }
             catch (Exception ex) when (ex is IOException || ex is SocketException ||
                                        ex is OperationCanceledException || ex is ObjectDisposedException)
             {
+                CallbackWarnings.WarnSafe("callback write", "Writing the Spotify login callback response", ex);
             }
         }
 
@@ -3077,8 +3193,11 @@ namespace NowPlaying
             return result;
         }
 
-        internal static TrackInfo ParseNowPlaying(string json)
+        internal static TrackInfo ParseNowPlaying(string json) => ParseNowPlaying(json, out _);
+
+        private static TrackInfo ParseNowPlaying(string json, out bool valid)
         {
+            valid = false;
             if (string.IsNullOrEmpty(json)) return null;
             using (JsonDocument document = JsonDocument.Parse(json))
             {
@@ -3102,6 +3221,7 @@ namespace NowPlaying
                 {
                     if (string.Equals(playingType, "ad", StringComparison.OrdinalIgnoreCase))
                     {
+                        valid = true;
                         return new TrackInfo
                         {
                             HasSession = true,
@@ -3119,10 +3239,12 @@ namespace NowPlaying
                             CanSkipPrevious = true
                         };
                     }
+                    valid = item.ValueKind == JsonValueKind.Null;
                     return TrackInfo.Empty();
                 }
 
                 TrackInfo info = ParseItem(item, playingType);
+                valid = !string.IsNullOrEmpty(info.Title);
                 double progress = info.DurationMs > 0
                     ? Math.Max(0, Math.Min(1, (double)progressMs / info.DurationMs))
                     : 0;
@@ -3145,23 +3267,32 @@ namespace NowPlaying
         // Reads the next item from the user's queue. Only the queue head can be the next item;
         // a malformed head is not skipped in favor of a later entry because queue order would
         // then no longer describe what plays next.
-        internal static TrackInfo ParseQueueNext(string json)
+        internal static TrackInfo ParseQueueNext(string json) => ParseQueueNext(json, out _);
+
+        private static TrackInfo ParseQueueNext(string json, out bool valid)
         {
+            valid = false;
             if (string.IsNullOrEmpty(json)) return null;
             using (JsonDocument document = JsonDocument.Parse(json))
             {
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object) return null;
                 if (!root.TryGetProperty("queue", out JsonElement queue) ||
-                    queue.ValueKind != JsonValueKind.Array ||
-                    queue.GetArrayLength() == 0)
+                    queue.ValueKind != JsonValueKind.Array)
                 {
+                    return null;
+                }
+                if (queue.GetArrayLength() == 0)
+                {
+                    valid = true;
                     return null;
                 }
 
                 JsonElement item = queue[0];
                 if (item.ValueKind != JsonValueKind.Object) return null;
-                return ParseItem(item, string.Empty);
+                TrackInfo next = ParseItem(item, string.Empty);
+                valid = !string.IsNullOrEmpty(next.Title);
+                return valid ? next : null;
             }
         }
 
@@ -3308,29 +3439,10 @@ namespace NowPlaying
             return value.ValueKind == JsonValueKind.True;
         }
 
-        private static string ReadSpotifyError(string json)
-        {
-            try
-            {
-                using (JsonDocument document = JsonDocument.Parse(json))
-                {
-                    JsonElement root = document.RootElement;
-                    string description = ReadString(root, "error_description");
-                    if (!string.IsNullOrEmpty(description)) return description;
-                    string error = ReadString(root, "error");
-                    if (!string.IsNullOrEmpty(error)) return error;
-                }
-            }
-            catch
-            {
-            }
-            return "unknown error";
-        }
-
         // The machine-readable Spotify error code (for example "invalid_grant"). Kept separate from
         // the human-readable description so classification never depends on server wording, and
         // so diagnostics can log the code without logging arbitrary response text.
-        private static string ReadSpotifyErrorCode(string json)
+        private string ReadSpotifyErrorCode(string json)
         {
             try
             {
@@ -3339,13 +3451,17 @@ namespace NowPlaying
                     JsonElement root = document.RootElement;
                     if (root.ValueKind == JsonValueKind.Object)
                     {
-                        return ReadString(root, "error");
+                        string code = ReadString(root, "error");
+                        if (!string.IsNullOrEmpty(code)) return code;
                     }
                 }
             }
-            catch
+            catch (JsonException ex)
             {
+                WarnRequestFailure("reading a token error response", ex);
+                return string.Empty;
             }
+            WarnMalformed("reading a token error response");
             return string.Empty;
         }
 

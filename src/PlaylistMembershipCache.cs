@@ -301,11 +301,14 @@ namespace NowPlaying
 
                 try
                 {
-                    if (File.Exists(_path)) File.Delete(_path);
+                    File.Delete(_path);
+                }
+                catch (DirectoryNotFoundException)
+                {
                 }
                 catch (Exception ex)
                 {
-                    Log.Warning(ex, "Could not delete the cached playlist membership");
+                    Log.Error(ex, "Could not delete the cached playlist membership at {Path}", _path);
                 }
             }
         }
@@ -412,7 +415,8 @@ namespace NowPlaying
                     // snapshot is taken above, inside the same file lock Clear takes).
                     if (snapshot.Count == 0)
                     {
-                        if (File.Exists(_path)) File.Delete(_path);
+                        try { File.Delete(_path); }
+                        catch (DirectoryNotFoundException) { }
                         return;
                     }
 
@@ -427,7 +431,7 @@ namespace NowPlaying
                 }
                 catch (Exception ex)
                 {
-                    Log.Warning(ex, "Could not save the cached playlist membership");
+                    Log.Warning(ex, "Could not save the cached playlist membership at {Path}", _path);
                 }
             }
         }
@@ -472,14 +476,22 @@ namespace NowPlaying
         {
             try
             {
-                if (!File.Exists(_path)) return;
                 string json = File.ReadAllText(_path, Encoding.UTF8);
                 FileModel model = JsonSerializer.Deserialize<FileModel>(json, JsonOptions);
-                if (model == null || model.Playlists == null) return;
+                if (model == null || model.Playlists == null)
+                {
+                    Log.Warning("Could not read the cached playlist membership at {Path}: missing playlist index", _path);
+                    return;
+                }
 
+                int rejected = 0;
                 foreach (KeyValuePair<string, Entry> pair in model.Playlists)
                 {
-                    if (string.IsNullOrEmpty(pair.Key) || pair.Value == null) continue;
+                    if (string.IsNullOrEmpty(pair.Key) || pair.Value == null)
+                    {
+                        rejected++;
+                        continue;
+                    }
                     Entry entry = pair.Value;
                     entry.SnapshotId = entry.SnapshotId ?? string.Empty;
                     entry.TrackIds = entry.TrackIds == null
@@ -504,10 +516,14 @@ namespace NowPlaying
 
                     _entries[pair.Key] = entry;
                 }
+                if (rejected > 0) Log.Warning("Ignored {Count} invalid cached membership entries at {Path}", rejected, _path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not read the cached playlist membership");
+                SafeFailureLog.Write(Serilog.Events.LogEventLevel.Warning, "Reading cached playlist membership at " + _path, ex);
                 _entries.Clear();
             }
         }

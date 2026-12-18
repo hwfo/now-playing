@@ -163,21 +163,20 @@ namespace NowPlaying
             var config = new AppConfig(path);
             try
             {
-                if (!File.Exists(path))
+                if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
                 {
-                    if (Directory.Exists(path))
-                    {
-                        const string message = "settings path is a directory";
-                        Log.Warning("Could not read settings at {Path}: {Error}; using in-memory defaults",
-                            path, message);
-                        return new ConfigLoadResult(config, ConfigLoadStatus.Failed, message);
-                    }
-                    return new ConfigLoadResult(config, ConfigLoadStatus.FileMissing);
+                    const string message = "settings path is a directory";
+                    Log.Warning("Could not read settings at {Path}: {Error}; using in-memory defaults", path, message);
+                    return new ConfigLoadResult(config, ConfigLoadStatus.Failed, message);
                 }
 
                 string json = File.ReadAllText(path, Encoding.UTF8);
                 ReadSettings(config, json);
                 return new ConfigLoadResult(config, ConfigLoadStatus.Loaded);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
+                return new ConfigLoadResult(config, ConfigLoadStatus.FileMissing);
             }
             catch (Exception ex)
             {
@@ -322,17 +321,13 @@ namespace NowPlaying
             return false;
         }
 
-        // Exceptions can carry JSON snippets or file contents. Keep the diagnostic to a JSON path
-        // and line number for parse errors and to the exception type/message for IO errors; never
-        // log configuration values, so no token or protected blob can leak through this path.
         private static string DescribeLoadFailure(Exception ex)
         {
             JsonException json = ex as JsonException;
             if (json != null)
             {
-                string propertyPath = string.IsNullOrEmpty(json.Path) ? "$" : json.Path;
                 long? line = json.LineNumber;
-                return "invalid JSON at " + propertyPath +
+                return "invalid JSON" +
                        (line.HasValue ? " line " + line.Value.ToString(CultureInfo.InvariantCulture) : string.Empty);
             }
             return ex.GetType().Name + ": " + ex.Message;
@@ -342,7 +337,7 @@ namespace NowPlaying
         {
             try
             {
-                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+                if (string.IsNullOrEmpty(path)) return null;
                 string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
                 string candidate = path + ".corrupt-" + stamp;
                 int suffix = 2;
@@ -355,10 +350,13 @@ namespace NowPlaying
                 File.Copy(path, candidate, false);
                 return candidate;
             }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
+                return null;
+            }
             catch (Exception ex)
             {
-                Log.Warning("Could not preserve the unreadable settings file at {Path} ({ExceptionType})",
-                    path, ex.GetType().Name);
+                Log.Warning(ex, "Could not preserve the unreadable settings file at {Path}", path);
                 return null;
             }
         }
@@ -410,12 +408,10 @@ namespace NowPlaying
                             File.Move(temp, path, true);
                             break;
                         }
-                        catch (IOException) when (attempt < 2)
+                        catch (Exception ex) when (attempt < 2 && (ex is IOException || ex is UnauthorizedAccessException))
                         {
-                            System.Threading.Thread.Sleep(25 * (attempt + 1));
-                        }
-                        catch (UnauthorizedAccessException) when (attempt < 2)
-                        {
+                            Log.Warning(ex, "Could not replace the settings file at {Path} on attempt {Attempt}; retrying",
+                                path, attempt + 1);
                             System.Threading.Thread.Sleep(25 * (attempt + 1));
                         }
                     }
@@ -425,12 +421,14 @@ namespace NowPlaying
                 {
                     try
                     {
-                        if (File.Exists(temp)) File.Delete(temp);
+                        File.Delete(temp);
+                    }
+                    catch (DirectoryNotFoundException)
+                    {
                     }
                     catch (Exception cleanup)
                     {
-                        Log.Warning("Could not remove the temporary settings file {TempPath} ({ExceptionType})",
-                            temp, cleanup.GetType().Name);
+                        Log.Warning(cleanup, "Could not remove the temporary settings file {TempPath}", temp);
                     }
                     Log.Error(ex, "Could not save settings to {Path}", path);
                     return false;
@@ -449,7 +447,7 @@ namespace NowPlaying
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Could not decrypt the Spotify refresh token");
+                SafeFailureLog.Write(Serilog.Events.LogEventLevel.Warning, "Decrypting the Spotify refresh token", ex);
                 return null;
             }
         }
