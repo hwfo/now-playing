@@ -4,6 +4,10 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Threading.Tasks;
 using Xunit;
+using NowPlaying.Core;
+using NowPlaying.Infrastructure.Spotify;
+using NowPlaying.Infrastructure.Storage;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Tests
 {

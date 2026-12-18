@@ -2,6 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Xunit;
+using NowPlaying.Core;
+using NowPlaying.Infrastructure.Spotify;
+using NowPlaying.Presentation.Tray;
+using NowPlaying.Models;
 
 namespace NowPlaying.Tests
 {
@@ -63,7 +67,7 @@ namespace NowPlaying.Tests
             var applied = new List<string>();
             var delays = new List<TimeSpan>();
 
-            TrayAppContext.MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
+            MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
                 playlists,
                 maxPlaylists: 40,
                 hasCompleteData: _ => false,
@@ -108,7 +112,7 @@ namespace NowPlaying.Tests
             var applied = new List<string>();
             var delays = new List<TimeSpan>();
 
-            TrayAppContext.MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
+            MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
                 playlists,
                 maxPlaylists: 40,
                 hasCompleteData: _ => false,
@@ -146,7 +150,7 @@ namespace NowPlaying.Tests
             var reads = new List<string>();
             var delays = new List<TimeSpan>();
 
-            TrayAppContext.MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
+            MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
                 playlists,
                 maxPlaylists: 40,
                 hasCompleteData: _ => false,
@@ -182,7 +186,7 @@ namespace NowPlaying.Tests
             var playlists = new List<PlaylistInfo> { Playlist("a"), Playlist("b") };
             var reads = new List<string>();
 
-            TrayAppContext.MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
+            MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
                 playlists,
                 maxPlaylists: 40,
                 hasCompleteData: _ => false,
@@ -211,7 +215,7 @@ namespace NowPlaying.Tests
             var reads = new List<string>();
             var delays = new List<TimeSpan>();
 
-            TrayAppContext.MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
+            MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
                 playlists,
                 maxPlaylists: 2,
                 hasCompleteData: playlist => playlist.Id == "complete",
@@ -241,7 +245,7 @@ namespace NowPlaying.Tests
         {
             var playlists = new List<PlaylistInfo> { Playlist("a") };
 
-            TrayAppContext.MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
+            MembershipScanResult outcome = await TrayAppContext.RunMembershipScanAsync(
                 playlists,
                 maxPlaylists: 40,
                 hasCompleteData: _ => false,

@@ -3,6 +3,8 @@ using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
 using Xunit;
+using NowPlaying.Presentation.Controls;
+using NowPlaying.Presentation.Tray;
 
 namespace NowPlaying.Tests
 {

@@ -1,4 +1,6 @@
 using Xunit;
+using NowPlaying.Core;
+using NowPlaying.Presentation.Tray;
 
 namespace NowPlaying.Tests
 {

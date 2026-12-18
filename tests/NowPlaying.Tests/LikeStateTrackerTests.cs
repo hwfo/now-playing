@@ -1,5 +1,7 @@
 using System;
 using Xunit;
+using NowPlaying.Presentation.Tray;
+using NowPlaying.Models;
 
 namespace NowPlaying.Tests
 {
@@ -11,10 +13,10 @@ namespace NowPlaying.Tests
     /// </summary>
     public sealed class LikeStateTrackerTests
     {
-        private static TrayAppContext.LikeTarget Target(string key = "api|Song", string id = "track-1",
+        private static LikeTarget Target(string key = "api|Song", string id = "track-1",
             bool actionable = true, bool readable = true)
         {
-            return new TrayAppContext.LikeTarget(key, id, actionable, readable);
+            return new LikeTarget(key, id, actionable, readable);
         }
 
         private static TrayAppContext.LikeStateTracker NewTracker(string key = "api|Song",
@@ -36,7 +38,7 @@ namespace NowPlaying.Tests
         public void PlanLikeToggle_FirstClickOnUnknownNeverRemovesOrFlipsSaved(
             bool? displayedState, bool? existingSaved, int expectedMode)
         {
-            Assert.Equal((TrayAppContext.LikeToggleMode)expectedMode,
+            Assert.Equal((LikeToggleMode)expectedMode,
                 TrayAppContext.PlanLikeToggle(displayedState, existingSaved));
         }
 
@@ -45,7 +47,7 @@ namespace NowPlaying.Tests
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
 
-            TrayAppContext.LikeCheckTicket ticket = tracker.BeginCheck(false);
+            LikeCheckTicket ticket = tracker.BeginCheck(false);
 
             Assert.NotNull(ticket);
             Assert.Equal("track-1", ticket.SpotifyId);
@@ -58,15 +60,15 @@ namespace NowPlaying.Tests
         public void InFlightCheck_IsNotDuplicatedByTheNextPoll()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket first = tracker.BeginCheck(false);
+            LikeCheckTicket first = tracker.BeginCheck(false);
             Assert.NotNull(first);
 
             Assert.Null(tracker.BeginCheck(false));
-            Assert.Equal(TrayAppContext.LikeCheckApply.Unknown, tracker.ApplyCheckResult(first, null));
+            Assert.Equal(LikeCheckApply.Unknown, tracker.ApplyCheckResult(first, null));
             Assert.False(tracker.CheckInFlight);
 
             // A failed/null check must not suppress the next check.
-            TrayAppContext.LikeCheckTicket second = tracker.BeginCheck(false);
+            LikeCheckTicket second = tracker.BeginCheck(false);
             Assert.NotNull(second);
             Assert.NotEqual(first.Generation, second.Generation);
         }
@@ -77,24 +79,24 @@ namespace NowPlaying.Tests
             TrayAppContext.LikeStateTracker tracker = NewTracker();
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
+            LikeCheckTicket check = tracker.BeginCheck(false);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Unknown, tracker.ApplyCheckResult(check, null));
+            Assert.Equal(LikeCheckApply.Unknown, tracker.ApplyCheckResult(check, null));
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket knownCheck = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(knownCheck, true));
+            LikeCheckTicket knownCheck = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(knownCheck, true));
             Assert.Equal("track-1", tracker.KnownSpotifyId);
 
             tracker.InvalidateForResync();
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeToggleTicket rejected = tracker.BeginToggle(null);
+            LikeToggleTicket rejected = tracker.BeginToggle(null);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
             tracker.CompleteToggle(rejected, accepted: false, add: true);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeToggleTicket accepted = tracker.BeginToggle(null);
+            LikeToggleTicket accepted = tracker.BeginToggle(null);
             tracker.CompleteToggle(accepted, accepted: true, add: true);
             Assert.Equal("track-1", tracker.KnownSpotifyId);
         }
@@ -103,22 +105,22 @@ namespace NowPlaying.Tests
         public void ForcedRefreshWithNullResult_ClearsKnownStateAndAllowsRecheck()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket initial = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(initial, false));
+            LikeCheckTicket initial = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(initial, false));
             Assert.True(tracker.KnownSaved.HasValue && !tracker.KnownSaved.Value);
             Assert.Equal("track-1", tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket refresh = tracker.BeginCheck(true);
+            LikeCheckTicket refresh = tracker.BeginCheck(true);
             Assert.NotNull(refresh);
             Assert.True(tracker.KnownSaved.HasValue); // retained until the refresh resolves
 
-            Assert.Equal(TrayAppContext.LikeCheckApply.Unknown, tracker.ApplyCheckResult(refresh, null));
+            Assert.Equal(LikeCheckApply.Unknown, tracker.ApplyCheckResult(refresh, null));
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket recheck = tracker.BeginCheck(false);
+            LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
             Assert.Equal("track-1", tracker.KnownSpotifyId);
         }
@@ -127,17 +129,17 @@ namespace NowPlaying.Tests
         public void StaleCheckAfterToggleCompletion_CannotRevertTheToggle()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
+            LikeCheckTicket check = tracker.BeginCheck(false);
             Assert.NotNull(check);
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
             Assert.NotNull(toggle);
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.True(outcome.Applied);
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
             Assert.Equal("track-1", tracker.KnownSpotifyId);
 
             // The pre-toggle check resolves after the toggle: it must not clear the heart/id.
-            Assert.Equal(TrayAppContext.LikeCheckApply.Stale, tracker.ApplyCheckResult(check, false));
+            Assert.Equal(LikeCheckApply.Stale, tracker.ApplyCheckResult(check, false));
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
             Assert.Equal("track-1", tracker.KnownSpotifyId);
             Assert.False(tracker.PendingRecheck);
@@ -147,25 +149,25 @@ namespace NowPlaying.Tests
         public void StaleCheckWhileBusy_IsIgnoredAndQueuesOneRecheck()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeCheckTicket check = tracker.BeginCheck(false);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
 
-            Assert.Equal(TrayAppContext.LikeCheckApply.Stale, tracker.ApplyCheckResult(check, true));
+            Assert.Equal(LikeCheckApply.Stale, tracker.ApplyCheckResult(check, true));
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
             Assert.True(tracker.PendingRecheck);
             Assert.True(tracker.IsToggleCurrent(toggle));
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.True(outcome.Applied);
             Assert.True(outcome.ShouldRecheck);
             Assert.True(tracker.PendingRecheck);
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
 
-            TrayAppContext.LikeCheckTicket recheck = tracker.BeginCheck(false);
+            LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
             Assert.False(tracker.PendingRecheck);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, false));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, false));
             Assert.True(tracker.KnownSaved.HasValue && !tracker.KnownSaved.Value);
         }
 
@@ -173,7 +175,7 @@ namespace NowPlaying.Tests
         public void RefreshWhileBusy_DoesNotInvalidateTheToggleAndRechecksOnceAfter()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
             long generation = tracker.Generation;
 
             // Opening the card/menu forces a refresh, but the in-flight toggle still owns this
@@ -183,15 +185,15 @@ namespace NowPlaying.Tests
             Assert.True(tracker.PendingRecheck);
             Assert.True(tracker.IsToggleCurrent(toggle));
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.True(outcome.Applied);
             Assert.True(outcome.ShouldRecheck);
             Assert.True(tracker.PendingRecheck);
 
-            TrayAppContext.LikeCheckTicket recheck = tracker.BeginCheck(false);
+            LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
             Assert.False(tracker.PendingRecheck);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
         }
 
@@ -199,27 +201,27 @@ namespace NowPlaying.Tests
         public void RefreshWhileBusy_WithKnownState_RechecksAfterARejectedToggle()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket initial = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(initial, false));
+            LikeCheckTicket initial = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(initial, false));
             Assert.Equal("track-1", tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(false);
+            LikeToggleTicket toggle = tracker.BeginToggle(false);
             long generation = tracker.Generation;
             Assert.Null(tracker.BeginCheck(true));
             Assert.Equal(generation, tracker.Generation);
             Assert.True(tracker.PendingRecheck);
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: false, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: false, add: true);
             Assert.False(outcome.Applied);
             Assert.False(outcome.Stale);
             Assert.True(outcome.ShouldRecheck);
             Assert.True(tracker.KnownSaved.HasValue && !tracker.KnownSaved.Value);
             Assert.Equal("track-1", tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket recheck = tracker.BeginCheck(false);
+            LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
             Assert.False(tracker.PendingRecheck);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
         }
 
@@ -227,7 +229,7 @@ namespace NowPlaying.Tests
         public void ToggleSuccessAfterTrackChange_DoesNotWriteTheNewTrack()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
             Assert.NotNull(toggle);
 
             Assert.True(tracker.SetTarget(Target("api|Other", "track-2")));
@@ -237,7 +239,7 @@ namespace NowPlaying.Tests
             Assert.True(tracker.PendingRecheck);
             Assert.Null(tracker.BeginCheck(false));
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.False(outcome.Applied);
             Assert.True(outcome.Stale);
             Assert.True(outcome.ShouldRecheck);
@@ -245,10 +247,10 @@ namespace NowPlaying.Tests
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket recheck = tracker.BeginCheck(false);
+            LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
             Assert.Equal("track-2", recheck.SpotifyId);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
             Assert.Equal("track-2", tracker.KnownSpotifyId);
         }
@@ -257,9 +259,9 @@ namespace NowPlaying.Tests
         public void ToggleRejected_WithUnknownState_QueuesOneRecheck()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: false, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: false, add: true);
 
             Assert.False(outcome.Applied);
             Assert.False(outcome.Stale);
@@ -268,9 +270,9 @@ namespace NowPlaying.Tests
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
             Assert.True(tracker.PendingRecheck);
 
-            TrayAppContext.LikeCheckTicket recheck = tracker.BeginCheck(false);
+            LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
         }
 
@@ -278,12 +280,12 @@ namespace NowPlaying.Tests
         public void ToggleRejected_WithKnownState_KeepsTheKnownHeartWithoutRecheck()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket initial = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(initial, false));
+            LikeCheckTicket initial = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(initial, false));
             Assert.Equal("track-1", tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(false);
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: false, add: true);
+            LikeToggleTicket toggle = tracker.BeginToggle(false);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: false, add: true);
 
             Assert.False(outcome.Applied);
             Assert.False(outcome.Stale);
@@ -298,19 +300,19 @@ namespace NowPlaying.Tests
         public void TrackChange_ClearsKnownStateAndRejectsTheOldCheck()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket oldCheck = tracker.BeginCheck(false);
+            LikeCheckTicket oldCheck = tracker.BeginCheck(false);
 
             Assert.True(tracker.SetTarget(Target("api|B", "track-2")));
             Assert.True(tracker.Generation > oldCheck.Generation);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Stale, tracker.ApplyCheckResult(oldCheck, true));
+            Assert.Equal(LikeCheckApply.Stale, tracker.ApplyCheckResult(oldCheck, true));
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
             Assert.False(tracker.PendingRecheck);
 
-            TrayAppContext.LikeCheckTicket newCheck = tracker.BeginCheck(false);
+            LikeCheckTicket newCheck = tracker.BeginCheck(false);
             Assert.NotNull(newCheck);
             Assert.Equal("track-2", newCheck.SpotifyId);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(newCheck, true));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(newCheck, true));
             Assert.Equal("track-2", tracker.KnownSpotifyId);
         }
 
@@ -318,8 +320,8 @@ namespace NowPlaying.Tests
         public void SourceAndIdChanges_BumpGenerationAndRejectStaleChecks()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket initial = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(initial, true));
+            LikeCheckTicket initial = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(initial, true));
             long knownGeneration = tracker.Generation;
 
             // Same key text, different Spotify id (for example a local track that resolves).
@@ -328,11 +330,11 @@ namespace NowPlaying.Tests
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
+            LikeCheckTicket check = tracker.BeginCheck(false);
             // Same id, different source: the key includes the source, so this is a new target.
             Assert.True(tracker.SetTarget(Target("local|Song", "track-2")));
             Assert.True(tracker.Generation > check.Generation);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Stale, tracker.ApplyCheckResult(check, false));
+            Assert.Equal(LikeCheckApply.Stale, tracker.ApplyCheckResult(check, false));
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
         }
@@ -341,8 +343,8 @@ namespace NowPlaying.Tests
         public void SameTarget_PreservesKnownStateAndGeneration()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(check, true));
+            LikeCheckTicket check = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(check, true));
             long generation = tracker.Generation;
 
             Assert.False(tracker.SetTarget(Target()));
@@ -356,8 +358,8 @@ namespace NowPlaying.Tests
         public void UnreadableOrNonActionableTarget_ClearsStateAndRefusesChecksAndToggles()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(check, true));
+            LikeCheckTicket check = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(check, true));
             Assert.Equal("track-1", tracker.KnownSpotifyId);
 
             Assert.True(tracker.SetTarget(Target(readable: false)));
@@ -379,7 +381,7 @@ namespace NowPlaying.Tests
             TrayAppContext.LikeStateTracker tracker = NewTracker("local|Song", string.Empty);
             Assert.Null(tracker.BeginCheck(false));
 
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
             Assert.NotNull(toggle);
             Assert.Equal(string.Empty, toggle.SpotifyId);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
@@ -389,7 +391,7 @@ namespace NowPlaying.Tests
             Assert.Equal("track-9", toggle.SpotifyId);
             Assert.True(tracker.IsToggleCurrent(toggle));
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.True(outcome.Applied);
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
             Assert.Equal("track-9", tracker.KnownSpotifyId);
@@ -399,7 +401,7 @@ namespace NowPlaying.Tests
         public void LocalResolutionThatChangesTheTarget_InvalidatesTheInFlightToggle()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker("local|Song", string.Empty);
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
 
             // The resolve path registers the newly learned id while the toggle is still in flight.
             Assert.True(tracker.SetTarget(Target("local|Song", "track-9")));
@@ -407,7 +409,7 @@ namespace NowPlaying.Tests
             Assert.False(tracker.BindToggleTrackId(toggle, "track-9"));
             Assert.False(tracker.IsToggleCurrent(toggle));
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.False(outcome.Applied);
             Assert.True(outcome.Stale);
             Assert.True(outcome.ShouldRecheck);
@@ -415,7 +417,7 @@ namespace NowPlaying.Tests
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket recheck = tracker.BeginCheck(false);
+            LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
             Assert.Equal("track-9", recheck.SpotifyId);
         }
@@ -424,13 +426,13 @@ namespace NowPlaying.Tests
         public void BindToggleTrackId_RejectsADifferentResolvedId()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
 
             Assert.False(tracker.BindToggleTrackId(toggle, "track-2"));
             Assert.Equal("track-1", tracker.SpotifyId);
             Assert.True(tracker.IsToggleCurrent(toggle));
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.True(outcome.Applied);
             Assert.Equal("track-1", tracker.KnownSpotifyId);
         }
@@ -439,8 +441,8 @@ namespace NowPlaying.Tests
         public void ConnectionResync_InvalidatesInFlightChecksAndClearsKnownState()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket knownCheck = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(knownCheck, true));
+            LikeCheckTicket knownCheck = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(knownCheck, true));
             Assert.Equal("track-1", tracker.KnownSpotifyId);
 
             tracker.InvalidateForResync();
@@ -449,10 +451,10 @@ namespace NowPlaying.Tests
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
             Assert.False(tracker.Busy);
 
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
+            LikeCheckTicket check = tracker.BeginCheck(false);
             Assert.NotNull(check);
             tracker.InvalidateForResync();
-            Assert.Equal(TrayAppContext.LikeCheckApply.Stale, tracker.ApplyCheckResult(check, true));
+            Assert.Equal(LikeCheckApply.Stale, tracker.ApplyCheckResult(check, true));
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
         }
@@ -461,7 +463,7 @@ namespace NowPlaying.Tests
         public void ConnectionResyncWhileBusy_StalesTheToggleAndRechecksAfterCompletion()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
 
             tracker.InvalidateForResync();
 
@@ -470,7 +472,7 @@ namespace NowPlaying.Tests
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
             Assert.False(tracker.IsToggleCurrent(toggle));
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.False(outcome.Applied);
             Assert.True(outcome.Stale);
             Assert.False(tracker.Busy);
@@ -479,7 +481,7 @@ namespace NowPlaying.Tests
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
-            TrayAppContext.LikeCheckTicket recheck = tracker.BeginCheck(false);
+            LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
         }
 
@@ -487,13 +489,13 @@ namespace NowPlaying.Tests
         public void ReadableChangeWhileBusy_StalesTheToggleWithoutARecheck()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
 
             Assert.True(tracker.SetTarget(Target(readable: false)));
             Assert.True(tracker.Busy);
             Assert.False(tracker.IsToggleCurrent(toggle));
 
-            TrayAppContext.LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
+            LikeToggleOutcome outcome = tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.False(outcome.Applied);
             Assert.True(outcome.Stale);
             Assert.False(outcome.ShouldRecheck);
@@ -507,14 +509,14 @@ namespace NowPlaying.Tests
         public void ForcedRefresh_SupersedesAnInFlightCheck()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket first = tracker.BeginCheck(false);
-            TrayAppContext.LikeCheckTicket second = tracker.BeginCheck(true);
+            LikeCheckTicket first = tracker.BeginCheck(false);
+            LikeCheckTicket second = tracker.BeginCheck(true);
 
             Assert.NotNull(second);
             Assert.True(second.Generation > first.Generation);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Stale, tracker.ApplyCheckResult(first, true));
+            Assert.Equal(LikeCheckApply.Stale, tracker.ApplyCheckResult(first, true));
             Assert.Null(tracker.KnownSaved);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(second, false));
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(second, false));
             Assert.True(tracker.KnownSaved.HasValue && !tracker.KnownSaved.Value);
             Assert.Equal("track-1", tracker.KnownSpotifyId);
         }
@@ -524,28 +526,28 @@ namespace NowPlaying.Tests
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
             long initial = tracker.Generation;
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
+            LikeCheckTicket check = tracker.BeginCheck(false);
             long afterCheckStart = tracker.Generation;
             Assert.True(afterCheckStart > initial);
 
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(null);
+            LikeToggleTicket toggle = tracker.BeginToggle(null);
             long afterToggleStart = tracker.Generation;
             Assert.True(afterToggleStart > afterCheckStart);
             Assert.Equal(afterToggleStart, toggle.Generation);
 
             tracker.CompleteToggle(toggle, accepted: true, add: true);
             Assert.True(tracker.Generation > afterToggleStart);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Stale, tracker.ApplyCheckResult(check, true));
+            Assert.Equal(LikeCheckApply.Stale, tracker.ApplyCheckResult(check, true));
         }
 
         [Fact]
         public void ToggleFromKnownState_KeepsTheKnownIdWhileBusy()
         {
             TrayAppContext.LikeStateTracker tracker = NewTracker();
-            TrayAppContext.LikeCheckTicket check = tracker.BeginCheck(false);
-            Assert.Equal(TrayAppContext.LikeCheckApply.Known, tracker.ApplyCheckResult(check, true));
+            LikeCheckTicket check = tracker.BeginCheck(false);
+            Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(check, true));
 
-            TrayAppContext.LikeToggleTicket toggle = tracker.BeginToggle(true);
+            LikeToggleTicket toggle = tracker.BeginToggle(true);
             Assert.NotNull(toggle);
             Assert.True(tracker.KnownSaved.HasValue && tracker.KnownSaved.Value);
             Assert.Equal("track-1", tracker.KnownSpotifyId);

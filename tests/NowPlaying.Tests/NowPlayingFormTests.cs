@@ -7,6 +7,10 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Xunit;
+using NowPlaying.Core;
+using NowPlaying.Properties;
+using NowPlaying.Presentation.Controls;
+using NowPlaying.Presentation.Forms;
 
 namespace NowPlaying.Tests
 {

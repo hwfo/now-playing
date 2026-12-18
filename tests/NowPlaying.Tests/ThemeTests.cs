@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Globalization;
 using Xunit;
+using NowPlaying.Presentation.Controls;
 
 namespace NowPlaying.Tests
 {

@@ -12,6 +12,13 @@ using Serilog.Core;
 using Serilog.Debugging;
 using Serilog.Events;
 using Xunit;
+using NowPlaying.Core;
+using NowPlaying.Infrastructure.Diagnostics;
+using NowPlaying.Infrastructure.Media;
+using NowPlaying.Infrastructure.Spotify;
+using NowPlaying.Infrastructure.Storage;
+using NowPlaying.Presentation.Tray;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Tests
 {

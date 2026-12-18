@@ -1,5 +1,6 @@
 using System.Net;
 using Xunit;
+using NowPlaying.Infrastructure.Spotify;
 
 namespace NowPlaying.Tests
 {

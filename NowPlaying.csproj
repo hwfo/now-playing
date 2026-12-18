@@ -17,7 +17,7 @@
     <Copyright>Copyright © 2026 hwfo</Copyright>
     <MinVerTagPrefix>v</MinVerTagPrefix>
     <MinVerMinimumMajorMinor>1.0</MinVerMinimumMajorMinor>
-    <ApplicationManifest>src\app.manifest</ApplicationManifest>
+    <ApplicationManifest>src\Properties\app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\icon.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <OutputPath>bin\</OutputPath>
@@ -44,7 +44,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="src\*.cs" />
+    <Compile Include="src\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -94,8 +94,8 @@
     <!-- A published exe older than any build input would package stale code. -->
     <ItemGroup>
       <InstallerAppInput Include="$(MSBuildProjectDirectory)\NowPlaying.csproj" />
-      <InstallerAppInput Include="$(MSBuildProjectDirectory)\src\*.cs" />
-      <InstallerAppInput Include="$(MSBuildProjectDirectory)\src\app.manifest" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\src\**\*.cs" />
+      <InstallerAppInput Include="$(MSBuildProjectDirectory)\src\Properties\app.manifest" />
       <InstallerAppInput Include="$(MSBuildProjectDirectory)\assets\icon.ico" />
       <InstallerAppInput Include="$(MSBuildProjectDirectory)\global.json" />
       <InstallerAppInput Include="$(MSBuildProjectDirectory)\NuGet.config" Condition="Exists('$(MSBuildProjectDirectory)\NuGet.config')" />

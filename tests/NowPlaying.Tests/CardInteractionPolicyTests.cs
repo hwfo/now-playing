@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Drawing;
 using Xunit;
+using NowPlaying.Presentation.Forms;
+using NowPlaying.Presentation.Tray;
 
 namespace NowPlaying.Tests
 {

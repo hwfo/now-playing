@@ -1,4 +1,5 @@
 using Xunit;
+using NowPlaying.Application.Playback;
 
 namespace NowPlaying.Tests
 {

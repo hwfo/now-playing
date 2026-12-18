@@ -4,6 +4,9 @@ using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using NowPlaying.Core;
+using NowPlaying.Infrastructure.Media;
+using NowPlaying.Infrastructure.Spotify;
 
 namespace NowPlaying.Tests
 {

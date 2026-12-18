@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using Xunit;
+using NowPlaying.Properties;
+using NowPlaying.Presentation.Tray;
+using NowPlaying.Models;
 
 namespace NowPlaying.Tests
 {
@@ -35,7 +38,7 @@ namespace NowPlaying.Tests
 
             // Settings is already closed when the browser login completes: the tray context starts
             // in local mode and the new connection raises ConnectionChanged.
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+            ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                 wasUsingApi: false, isConnected: true, reconnectRequired: false, needsReconnect: false,
                 canManageLibrary: true, preferredSource: MetadataSource.Auto, cardVisible: true,
                 effects: effects);
@@ -64,7 +67,7 @@ namespace NowPlaying.Tests
         {
             var calls = new List<string>();
 
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+            ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                 wasUsingApi: false, isConnected: true, reconnectRequired: false, needsReconnect: false,
                 canManageLibrary: true, preferredSource: MetadataSource.Auto, cardVisible: false,
                 effects: Recording(calls));
@@ -78,7 +81,7 @@ namespace NowPlaying.Tests
         {
             var calls = new List<string>();
 
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+            ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                 wasUsingApi: false, isConnected: true, reconnectRequired: false, needsReconnect: false,
                 canManageLibrary: true, preferredSource: MetadataSource.Local, cardVisible: true,
                 effects: Recording(calls));
@@ -103,7 +106,7 @@ namespace NowPlaying.Tests
         {
             var calls = new List<string>();
 
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+            ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                 wasUsingApi: false, isConnected: false, reconnectRequired: true, needsReconnect: false,
                 canManageLibrary: true, preferredSource: MetadataSource.Local, cardVisible: true,
                 effects: Recording(calls));
@@ -129,7 +132,7 @@ namespace NowPlaying.Tests
         {
             var calls = new List<string>();
 
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+            ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                 wasUsingApi: true, isConnected: true, reconnectRequired: false, needsReconnect: true,
                 canManageLibrary: false, preferredSource: MetadataSource.Auto, cardVisible: true,
                 effects: Recording(calls));
@@ -156,7 +159,7 @@ namespace NowPlaying.Tests
         {
             var calls = new List<string>();
 
-            TrayAppContext.ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
+            ConnectionSyncPlan plan = TrayAppContext.ApplyConnectionSync(
                 wasUsingApi: false, isConnected: false, reconnectRequired: false, needsReconnect: false,
                 canManageLibrary: false, preferredSource: MetadataSource.Local, cardVisible: true,
                 effects: Recording(calls));
@@ -209,7 +212,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void CardLibraryState_DisconnectedKeepsButtonsDisabledAndOffersConnect()
         {
-            TrayAppContext.CardLibraryState state = TrayAppContext.PlanCardLibraryState(
+            CardLibraryState state = TrayAppContext.PlanCardLibraryState(
                 isConnected: false, reconnectRequired: false, canManageLibrary: true,
                 canManagePlaylists: true);
 
@@ -221,7 +224,7 @@ namespace NowPlaying.Tests
         [Fact]
         public void CardLibraryState_AuthFailureOffersReconnectInsteadOfConnect()
         {
-            TrayAppContext.CardLibraryState state = TrayAppContext.PlanCardLibraryState(
+            CardLibraryState state = TrayAppContext.PlanCardLibraryState(
                 isConnected: false, reconnectRequired: true, canManageLibrary: true,
                 canManagePlaylists: true);
 
@@ -241,7 +244,7 @@ namespace NowPlaying.Tests
             bool reconnectRequired, bool canManageLibrary, bool canManagePlaylists,
             bool expectedConnected, bool expectedCanLike, bool expectedCanManagePlaylists)
         {
-            TrayAppContext.CardLibraryState state = TrayAppContext.PlanCardLibraryState(
+            CardLibraryState state = TrayAppContext.PlanCardLibraryState(
                 isConnected, reconnectRequired, canManageLibrary, canManagePlaylists);
 
             Assert.Equal(expectedConnected, state.Connected);

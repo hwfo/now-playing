@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Threading.Tasks;
 using Xunit;
+using NowPlaying.Properties;
 
 namespace NowPlaying.Tests
 {
