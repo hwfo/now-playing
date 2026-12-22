@@ -31,11 +31,9 @@ namespace NowPlaying.Presentation.Forms
         private readonly Action<int> _onOpacityPreview;
         private readonly Func<DialogResult> _saveFailurePrompt;
         private readonly Func<Task<bool>> _connectAsync;
-        private readonly Func<string, bool> _copyToClipboard;
         private readonly Func<bool> _readStartup;
         private readonly Action<bool> _writeStartup;
         private readonly Action<string> _showConnectFailure;
-        private readonly TextBox _clientId;
         private readonly Button _connect;
         private readonly Button _disconnect;
         private readonly Label _status;
@@ -43,7 +41,6 @@ namespace NowPlaying.Presentation.Forms
         private readonly CheckBox _artCheck;
         private readonly CheckBox _yearCheck;
         private readonly CheckBox _startupCheck;
-        private readonly Font _codeFont;
         private bool _initializing;
         private bool _connecting;
         private bool _shutdownClose;
@@ -59,13 +56,13 @@ namespace NowPlaying.Presentation.Forms
         // together; assigning AutoScaleDimensions before adding the controls scaled the form
         // but left the controls at their unscaled 96-DPI coordinates.
         // The optional delegates are test seams: simulatedDpi, saveFailurePrompt, connectAsync,
-        // clipboardWriter, readStartup, writeStartup and connectFailurePrompt let tests drive the
-        // dialog's real logic without a browser, a real clipboard, the registry, a modal message
-        // box or a real settings file. Production callers use the Spotify client, Clipboard,
+        // readStartup, writeStartup and connectFailurePrompt let tests drive the
+        // dialog's real logic without a browser, the registry, a modal message
+        // box or a real settings file. Production callers use the Spotify client,
         // StartupManager and the app's own config path.
         internal SettingsForm(UserSettings config, SpotifyClient spotify, Action onChanged,
             Action<int> onOpacityPreview, int simulatedDpi, Func<DialogResult> saveFailurePrompt = null,
-            Func<Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
+            Func<Task<bool>> connectAsync = null,
             Func<bool> readStartup = null, Action<bool> writeStartup = null,
             Action<string> connectFailurePrompt = null)
         {
@@ -76,11 +73,9 @@ namespace NowPlaying.Presentation.Forms
             _onOpacityPreview = onOpacityPreview;
             _saveFailurePrompt = saveFailurePrompt;
             _connectAsync = connectAsync ?? _spotify.ConnectAsync;
-            _copyToClipboard = clipboardWriter ?? DefaultCopyToClipboard;
             _readStartup = readStartup ?? StartupManager.IsEnabled;
             _writeStartup = writeStartup ?? StartupManager.SetEnabled;
             _showConnectFailure = connectFailurePrompt ?? DefaultShowConnectFailure;
-            _codeFont = new Font("Consolas", 9f, FontStyle.Regular, GraphicsUnit.Point);
 
             SuspendLayout();
             Text = "Now Playing settings";
@@ -89,7 +84,7 @@ namespace NowPlaying.Presentation.Forms
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 680);
+            ClientSize = new Size(560, 560);
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
             TopMost = true;
@@ -110,43 +105,12 @@ namespace NowPlaying.Presentation.Forms
 
             var signInHint = MakeLabel("Sign in with your own Spotify account.", Theme.SmallFont,
                 Theme.Muted, 20, 174, 520, 20);
-            var redirectLabel = MakeLabel("Application redirect URI:", Theme.SmallFont,
-                Theme.Text, 20, 202, 420, 20);
-            var redirectBox = new TextBox
-            {
-                Text = SpotifyClient.RedirectUri,
-                Location = new Point(20, 224),
-                Size = new Size(420, 24),
-                ReadOnly = true,
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Color.FromArgb(32, 32, 32),
-                ForeColor = Theme.Muted,
-                Font = _codeFont
-            };
-            var copyButton = MakeButton("Copy", 86, false);
-            copyButton.Location = new Point(454, 222);
-            copyButton.Click += delegate { CopyRedirectUri(); };
-
-            var clientLabel = MakeLabel("Application Client ID:", Theme.SmallFont, Theme.Text, 20, 260, 220, 20);
-            _clientId = new TextBox
-            {
-                Text = SpotifyClient.ClientId,
-                AccessibleName = "Spotify application Client ID",
-                ReadOnly = true,
-                Location = new Point(20, 282),
-                Size = new Size(520, 24),
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Color.FromArgb(32, 32, 32),
-                ForeColor = Theme.Text,
-                Font = _codeFont
-            };
-
             _connect = MakeButton(ConnectButtonText(_spotify.ReconnectRequired, _spotify.NeedsReconnect), 132, true);
-            _connect.Location = new Point(20, 322);
+            _connect.Location = new Point(20, 202);
             _connect.Click += ConnectClicked;
 
             _disconnect = MakeButton("Disconnect", 110, false);
-            _disconnect.Location = new Point(162, 322);
+            _disconnect.Location = new Point(162, 202);
             _disconnect.Enabled = _spotify.IsConnected || _spotify.HasIncompatibleConnection;
             _disconnect.Click += DisconnectClicked;
 
@@ -154,18 +118,18 @@ namespace NowPlaying.Presentation.Forms
                 _spotify.ReconnectReason, _spotify.NeedsReconnect, _spotify.IsConnected,
                 _spotify.IsRateLimited, _config.PreferredSource);
             _status = MakeLabel(initialStatus.StatusText, Theme.SmallFont, initialStatus.StatusColor,
-                286, 329, 254, 20);
+                286, 209, 254, 20);
             _status.AccessibleDescription = initialStatus.AccessibleDescription;
 
             var premiumNote = MakeLabel("Playback controls require Spotify Premium.",
-                Theme.TinyFont, Theme.Faint, 20, 354, 320, 16);
+                Theme.TinyFont, Theme.Faint, 20, 234, 320, 16);
 
-            var separatorTwo = MakeSeparator(20, 368, 520);
-            var displayHeading = MakeLabel("SOURCE & DISPLAY", Theme.SectionFont, Theme.Text, 20, 384, 140, 22);
+            var separatorTwo = MakeSeparator(20, 248, 520);
+            var displayHeading = MakeLabel("SOURCE & DISPLAY", Theme.SectionFont, Theme.Text, 20, 264, 140, 22);
 
             _sourcePicker = new DarkSegmentedControl
             {
-                Location = new Point(166, 380),
+                Location = new Point(166, 260),
                 Size = new Size(374, 30),
                 Options = SourceLabels,
                 AccessibleName = "Now-playing source"
@@ -176,18 +140,18 @@ namespace NowPlaying.Presentation.Forms
 
             var sourceHint = MakeLabel(
                 "Local: metadata local; Spotify handles track IDs, likes and playlists on demand when connected.",
-                Theme.SmallFont, Theme.Faint, 20, 418, 520, 18);
+                Theme.SmallFont, Theme.Faint, 20, 298, 520, 18);
 
             var opacityLabel = MakeLabel("Opacity", Theme.SmallFont, Theme.Text,
-                20, 448, 120, 20);
+                20, 328, 120, 20);
             int initialOpacity = Math.Max(0, Math.Min(100, config.Opacity));
             config.Opacity = initialOpacity;
             var opacityValue = MakeLabel(initialOpacity + "%", Theme.SmallFont, Theme.Accent,
-                468, 448, 60, 20);
+                468, 328, 60, 20);
             opacityValue.TextAlign = ContentAlignment.MiddleRight;
             var opacitySlider = new TrackBar
             {
-                Location = new Point(150, 440),
+                Location = new Point(150, 320),
                 Size = new Size(310, 42),
                 Minimum = 0,
                 Maximum = 100,
@@ -200,7 +164,7 @@ namespace NowPlaying.Presentation.Forms
                 ForeColor = Theme.Text
             };
             var opacityHint = MakeLabel("0% = invisible  ·  100% = fully opaque",
-                Theme.TinyFont, Theme.Faint, 150, 482, 300, 16);
+                Theme.TinyFont, Theme.Faint, 150, 362, 300, 16);
             opacitySlider.ValueChanged += delegate
             {
                 if (_initializing) return;
@@ -212,7 +176,7 @@ namespace NowPlaying.Presentation.Forms
             _artCheck = new DarkCheckBox
             {
                 Text = "Use album art as the tray icon",
-                Location = new Point(20, 506),
+                Location = new Point(20, 386),
                 Size = new Size(400, 24),
                 Checked = config.UseAlbumArtTrayIcon
             };
@@ -220,7 +184,7 @@ namespace NowPlaying.Presentation.Forms
             _yearCheck = new DarkCheckBox
             {
                 Text = "Look up release year online (Deezer)",
-                Location = new Point(20, 534),
+                Location = new Point(20, 414),
                 Size = new Size(400, 24),
                 Checked = config.LookUpReleaseYear
             };
@@ -228,23 +192,23 @@ namespace NowPlaying.Presentation.Forms
             var privacy = MakeLabel(
                 "When enabled, the song title and artist are sent to deezer.com; the album is matched locally. " +
                 "No account details are shared, and results are cached.",
-                Theme.SmallFont, Theme.Faint, 40, 560, 492, 32);
+                Theme.SmallFont, Theme.Faint, 40, 440, 492, 32);
 
             _startupCheck = new DarkCheckBox
             {
                 Text = "Start with Windows (keeps the app in the tray after sign-in)",
-                Location = new Point(20, 598),
+                Location = new Point(20, 478),
                 Size = new Size(500, 24),
                 Checked = _readStartup()
             };
             _startupCheck.CheckedChanged += StartupChanged;
 
             var closeButton = MakeButton("Close", 102, false);
-            closeButton.Location = new Point(438, 632);
+            closeButton.Location = new Point(438, 512);
             closeButton.Click += delegate { Close(); };
 
             var footer = MakeLabel("Tip: drag the small now-playing card to move it.",
-                Theme.SmallFont, Theme.Faint, 20, 642, 400, 20);
+                Theme.SmallFont, Theme.Faint, 20, 522, 400, 20);
 
             Controls.Add(heading);
             Controls.Add(subtitle);
@@ -252,11 +216,6 @@ namespace NowPlaying.Presentation.Forms
             Controls.Add(spotifyHeading);
             Controls.Add(description);
             Controls.Add(signInHint);
-            Controls.Add(redirectLabel);
-            Controls.Add(redirectBox);
-            Controls.Add(copyButton);
-            Controls.Add(clientLabel);
-            Controls.Add(_clientId);
             Controls.Add(_connect);
             Controls.Add(_disconnect);
             Controls.Add(_status);
@@ -298,14 +257,7 @@ namespace NowPlaying.Presentation.Forms
                 _shutdownClose = true;
                 _spotify.ConnectionChanged -= OnSpotifyConnectionChanged;
             }
-            try
-            {
-                base.Dispose(disposing);
-            }
-            finally
-            {
-                if (disposing) _codeFont.Dispose();
-            }
+            base.Dispose(disposing);
         }
 
         // Applies the dialog's values to the in-memory config and attempts one save. Kept separate
@@ -384,7 +336,6 @@ namespace NowPlaying.Presentation.Forms
             _connecting = true;
             _connect.Enabled = false;
             _disconnect.Enabled = false;
-            _clientId.Enabled = false;
             _sourcePicker.Enabled = false;
             _status.Text = "Waiting for Spotify login in your browser\u2026";
             _status.ForeColor = Theme.Muted;
@@ -487,42 +438,6 @@ namespace NowPlaying.Presentation.Forms
             if (_onChanged != null) _onChanged();
         }
 
-        // Copies the redirect URI and reports either outcome in the status line (no modal prompt
-        // for a routine copy, and no silent failure when the clipboard is unavailable).
-        internal void CopyRedirectUri()
-        {
-            if (_shutdownClose || IsDisposed) return;
-            bool copied;
-            bool logged = false;
-            try
-            {
-                copied = _copyToClipboard(SpotifyClient.RedirectUri);
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "Could not copy the redirect URI to the clipboard");
-                logged = true;
-                copied = false;
-            }
-            if (copied)
-            {
-                _status.Text = "Redirect URI copied.";
-                _status.ForeColor = Theme.Muted;
-                _status.AccessibleDescription = string.Empty;
-                return;
-            }
-            if (!logged) Log.Error("Could not copy the redirect URI to the clipboard");
-            _status.Text = "Could not copy the Redirect URI.";
-            _status.ForeColor = Theme.Warning;
-            _status.AccessibleDescription = "Could not copy the Redirect URI to the clipboard.";
-        }
-
-        private static bool DefaultCopyToClipboard(string text)
-        {
-            Clipboard.SetText(text);
-            return true;
-        }
-
         // Subscribes to the client's connection/auth-state changes so a background token failure
         // or a disconnect is reflected while the dialog is open. The client may raise the event
         // from a background thread, and the dialog may already be closing or disposed.
@@ -570,7 +485,6 @@ namespace NowPlaying.Presentation.Forms
             {
                 _connect.Enabled = true;
                 _disconnect.Enabled = state.DisconnectEnabled || _spotify.HasIncompatibleConnection;
-                _clientId.Enabled = true;
                 _sourcePicker.Enabled = true;
             }
         }
