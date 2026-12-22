@@ -44,11 +44,6 @@ jobs:
 
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Show .NET SDK version
-        run: dotnet --version
 
       - name: Resolve release version
         id: release
@@ -233,17 +228,43 @@ jobs:
           path: dist
 
       - name: Verify release checksums
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
-        run: >-
-          if (-not (Test-Path dist/installer/SHA256SUMS.txt)
-          -or -not (Select-String -Path dist/installer/SHA256SUMS.txt
-          -Pattern (Get-FileHash -Algorithm SHA256 "dist/NowPlaying.exe" -ErrorAction Stop).Hash
-          -SimpleMatch -Quiet)
-          -or -not (Select-String -Path dist/installer/SHA256SUMS.txt
-          -Pattern (Get-FileHash -Algorithm SHA256 "dist/installer/NowPlaying-Setup-$env:RELEASE_VERSION.exe"
-          -ErrorAction Stop).Hash -SimpleMatch -Quiet))
-          { throw 'Release assets do not match dist/installer/SHA256SUMS.txt.' }
+        with:
+          script: |
+            const crypto = require('node:crypto');
+            const fs = require('node:fs/promises');
+            const path = require('node:path');
+
+            const manifestPath = path.join('dist', 'installer', 'SHA256SUMS.txt');
+            const manifest = await fs.readFile(manifestPath, 'utf8');
+            const expected = new Map(
+              manifest
+                .split(/\r?\n/)
+                .filter(Boolean)
+                .map(line => {
+                  const match = /^([0-9A-Fa-f]{64}) {2}(.+)$/.exec(line);
+                  if (!match) {
+                    throw new Error(`Invalid checksum entry: ${line}`);
+                  }
+                  return [match[2], match[1].toLowerCase()];
+                })
+            );
+
+            const assets = [
+              path.join('dist', 'NowPlaying.exe'),
+              path.join('dist', 'installer', `NowPlaying-Setup-${process.env.RELEASE_VERSION}.exe`)
+            ];
+
+            for (const asset of assets) {
+              const contents = await fs.readFile(asset);
+              const actual = crypto.createHash('sha256').update(contents).digest('hex');
+              const checksum = expected.get(path.basename(asset));
+              if (checksum !== actual) {
+                throw new Error(`Checksum mismatch for ${asset}.`);
+              }
+            }
 
       - name: Create release tag
         if: github.event_name == 'workflow_dispatch'
