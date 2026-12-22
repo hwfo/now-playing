@@ -63,15 +63,9 @@ namespace NowPlaying.Tests
             return form.Controls.OfType<Button>().Single(button => button.Text == "Disconnect");
         }
 
-        private static TextBox ClientIdBox(SettingsForm form)
-        {
-            return form.Controls.OfType<TextBox>().Single(box => box.AccessibleName == "Spotify application Client ID");
-        }
-
         private static Label StatusLabel(SettingsForm form)
         {
-            // The connection status label keeps its 96-DPI slot (286, 329); there is one of them.
-            return form.Controls.OfType<Label>().Single(label => label.Left == 286 && label.Top == 329);
+            return form.Controls.OfType<Label>().Single(label => label.Left == 286 && label.Top == 209);
         }
 
         private static string StatusText(SettingsForm form)
@@ -103,13 +97,13 @@ namespace NowPlaying.Tests
             using (var host = new SettingsHost(96))
             {
                 SettingsForm form = host.Form;
-                Assert.Equal(new Size(560, 680), form.ClientSize);
+                Assert.Equal(new Size(560, 560), form.ClientSize);
 
                 Label heading = form.Controls.OfType<Label>().Single(label => label.Text == "Settings");
                 Assert.Equal(new Rectangle(20, 20, 520, 34), heading.Bounds);
 
                 Button close = form.Controls.OfType<Button>().Single(button => button.Text == "Close");
-                Assert.Equal(new Rectangle(438, 632, 102, 34), close.Bounds);
+                Assert.Equal(new Rectangle(438, 512, 102, 34), close.Bounds);
                 Assert.Equal(20, form.ClientSize.Width - close.Right);
                 Assert.Equal(14, form.ClientSize.Height - close.Bottom);
             }
@@ -127,12 +121,7 @@ namespace NowPlaying.Tests
                 SettingsForm baseline = baselineHost.Form;
                 SettingsForm scaled = scaledHost.Form;
 
-                // A top-level Form cannot exceed SystemInformation.MaxWindowTrackSize. On a
-                // 1920x1200 display the 192-DPI 560x680 dialog (1120x1360) is clamped by the OS to a
-                // 1181-px client height, so compare against the clamped expectation instead of
-                // pretending the display can host the unclamped size. On displays tall enough for
-                // the scaled dialog this is exactly the scaled size.
-                var requestedClient = new Size(Scaled(560, simulatedDpi), Scaled(680, simulatedDpi));
+                var requestedClient = new Size(Scaled(560, simulatedDpi), Scaled(560, simulatedDpi));
                 Size maxWindow = SystemInformation.MaxWindowTrackSize;
                 int nonClientWidth = scaled.Width - scaled.ClientSize.Width;
                 int nonClientHeight = scaled.Height - scaled.ClientSize.Height;
@@ -153,31 +142,13 @@ namespace NowPlaying.Tests
                     Assert.Equal(Scaled(expected.Left, simulatedDpi), actual.Left);
                     Assert.Equal(Scaled(expected.Top, simulatedDpi), actual.Top);
 
-                    if (expected is TextBox)
-                    {
-                        // A single-line TextBox scales its client area; its 1 px border on each
-                        // side stays fixed. AutoSize takes the height from the font and host DPI.
-                        Assert.Equal(Scaled(expected.Width - 2, simulatedDpi) + 2, actual.Width);
-                        Assert.Equal(expected.Height, actual.Height);
-                    }
-                    else
-                    {
-                        Assert.Equal(Scaled(expected.Width, simulatedDpi), actual.Width);
-                        if (expected.AutoSize)
-                        {
-                            // TrackBar auto-sizes its height from the host rendering, not the
-                            // simulated layout scale, so both forms report the same height.
-                            Assert.Equal(expected.Height, actual.Height);
-                        }
-                        else
-                        {
-                            Assert.Equal(Scaled(expected.Height, simulatedDpi), actual.Height);
-                        }
-                    }
+                    Assert.Equal(Scaled(expected.Width, simulatedDpi), actual.Width);
+                    Assert.Equal(expected.AutoSize ? expected.Height : Scaled(expected.Height, simulatedDpi),
+                        actual.Height);
                 }
 
                 Button close = scaled.Controls.OfType<Button>().Single(button => button.Text == "Close");
-                Assert.Equal(new Rectangle(Scaled(438, simulatedDpi), Scaled(632, simulatedDpi),
+                Assert.Equal(new Rectangle(Scaled(438, simulatedDpi), Scaled(512, simulatedDpi),
                     Scaled(102, simulatedDpi), Scaled(34, simulatedDpi)), close.Bounds);
                 // The bottom gap only exists while the display is tall enough for the dialogs
                 // scaled height; when the OS clamps the form, the scaled Close button legitimately
@@ -355,7 +326,7 @@ namespace NowPlaying.Tests
         // ---------- Task 012: connection/auth state and the Settings dialog ----------
 
         [Fact]
-        public async Task AuthFailureAndReconnect_WhileOpen_UpdateStatusButtonAndClientId()
+        public async Task AuthFailureAndReconnect_WhileOpen_UpdateStatusAndButtons()
         {
             using (var temp = new TempDirectory())
             {
@@ -372,7 +343,6 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
 
                     // A background token refresh is rejected: the client clears the unusable token
                     // and raises ConnectionChanged, which the open dialog must reflect.
@@ -383,7 +353,6 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Warning, StatusColor(form));
                     Assert.Equal("Reconnect Spotify", ConnectButton(form).Text);
                     Assert.False(DisconnectButton(form).Enabled);
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal(client.ReconnectReason, StatusLabel(form).AccessibleDescription);
                     Assert.DoesNotContain("Not connected", StatusText(form));
 
@@ -396,7 +365,6 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal(string.Empty, StatusLabel(form).AccessibleDescription);
                     Assert.Equal(2, handler.Requests.Count); // failed refresh, token exchange
                 }
@@ -404,7 +372,7 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public async Task SettingsOpenedInReconnectState_ShowsReconnectWordingAndKeepsClientId()
+        public async Task SettingsOpenedInReconnectState_ShowsReconnectWording()
         {
             using (var temp = new TempDirectory())
             {
@@ -425,7 +393,6 @@ namespace NowPlaying.Tests
                         Assert.Equal(Theme.Warning, StatusColor(form));
                         Assert.Equal("Reconnect Spotify", ConnectButton(form).Text);
                         Assert.False(DisconnectButton(form).Enabled);
-                        Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                         Assert.Equal(client.ReconnectReason, StatusLabel(form).AccessibleDescription);
                     }
                 }
@@ -462,13 +429,11 @@ namespace NowPlaying.Tests
                     Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("rotated-refresh", config.GetRefreshToken());
                     Assert.Equal(FullScopes, config.GrantedScopes);
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Connected \u00B7 web + phone", StatusText(form));
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
                     Assert.True(ConnectButton(form).Enabled);
-                    Assert.True(ClientIdBox(form).Enabled);
                     Assert.True(SourcePicker(form).Enabled);
                     Assert.Equal(0, host.OnChangedCount); // propagation uses ConnectionChanged, not the close callback
                     Assert.Single(handler.Requests);
@@ -498,7 +463,6 @@ namespace NowPlaying.Tests
 
                         Assert.False(ConnectButton(form).Enabled);
                         Assert.False(DisconnectButton(form).Enabled);
-                        Assert.False(ClientIdBox(form).Enabled);
                         Assert.False(SourcePicker(form).Enabled);
                         Assert.Equal("Waiting for Spotify login in your browser\u2026", StatusText(form));
                         Assert.Equal(Theme.Muted, StatusColor(form));
@@ -524,7 +488,6 @@ namespace NowPlaying.Tests
                         await connect;
 
                         Assert.True(ConnectButton(form).Enabled);
-                        Assert.True(ClientIdBox(form).Enabled);
                         Assert.True(SourcePicker(form).Enabled);
                         Assert.Equal("Not connected.", StatusText(form));
                         Assert.Equal(Theme.Muted, StatusColor(form));
@@ -561,7 +524,6 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Login was cancelled.", Assert.Single(host.FailurePrompts));
                     Assert.Empty(handler.Requests);
                 }
@@ -594,7 +556,6 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Warning, StatusColor(form));
                     Assert.Equal("Reconnect Spotify", ConnectButton(form).Text);
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Could not open your web browser for Spotify login.",
                         Assert.Single(host.FailurePrompts));
                 }
@@ -633,7 +594,6 @@ namespace NowPlaying.Tests
                         Assert.Equal(Theme.Warning, StatusColor(form));
                         Assert.Equal("Reconnect Spotify", ConnectButton(form).Text);
                         Assert.False(DisconnectButton(form).Enabled);
-                        Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                         string detail = Assert.Single(host.FailurePrompts);
                         Assert.Contains("The login window was closed.", detail);
                         Assert.Contains(reason, detail);
@@ -664,7 +624,6 @@ namespace NowPlaying.Tests
                     Assert.Equal(Theme.Muted, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.False(DisconnectButton(form).Enabled);
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Login was cancelled.", Assert.Single(host.FailurePrompts));
 
                     Assert.True(form.TryPersistSettings());
@@ -675,7 +634,7 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void ApplyDisconnect_ClearsCredentialsButKeepsTheApplicationClientIdVisible()
+        public void ApplyDisconnect_ClearsCredentials()
         {
             using (var temp = new TempDirectory())
             {
@@ -686,7 +645,6 @@ namespace NowPlaying.Tests
                 {
                     SettingsForm form = host.Form;
                     Assert.True(DisconnectButton(form).Enabled);
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
 
                     Assert.True(form.ApplyDisconnect());
 
@@ -695,7 +653,6 @@ namespace NowPlaying.Tests
                     Assert.Equal(string.Empty, config.SpotifyClientId);
                     Assert.Null(config.GetRefreshToken());
                     Assert.True(string.IsNullOrEmpty(config.GrantedScopes));
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
                     Assert.Equal("Not connected.", StatusText(form));
                     Assert.Equal(Theme.Muted, StatusColor(form));
@@ -735,7 +692,6 @@ namespace NowPlaying.Tests
                     Assert.True(client.IsConnected);
                     Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("refresh-token", config.GetRefreshToken());
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                     Assert.Equal("Connected \u00B7 web + phone", StatusText(form));
                     Assert.Equal(Theme.Accent, StatusColor(form));
                     Assert.Equal("Connect Spotify", ConnectButton(form).Text);
@@ -745,7 +701,7 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void TryPersistSettings_DisplaysAReadOnlyClientIdAndKeepsExistingCredentials()
+        public void TryPersistSettings_KeepsExistingCredentials()
         {
             using (var temp = new TempDirectory())
             {
@@ -755,13 +711,10 @@ namespace NowPlaying.Tests
                 using (var host = new SettingsHost(config, 96, spotify: client))
                 {
                     SettingsForm form = host.Form;
-                    Assert.True(ClientIdBox(form).ReadOnly);
-
                     Assert.True(form.TryPersistSettings());
 
                     Assert.Equal(SpotifyClient.ClientId, config.SpotifyClientId);
                     Assert.Equal("refresh-token", config.GetRefreshToken());
-                    Assert.Equal(SpotifyClient.ClientId, ClientIdBox(form).Text);
                 }
 
                 ConfigLoadResult reloaded = TestSettingsFile.LoadWithResult(path);
@@ -840,60 +793,19 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
-        public void CopyRedirectUri_WhenClipboardWorks_ReportsSuccessInTheStatusLine()
+        public void SettingsForm_OffersSpotifySignInWithoutShowingApplicationDetails()
         {
-            string copied = null;
-            using (var host = new SettingsHost(new UserSettings(), 96,
-                clipboardWriter: delegate(string text)
-                {
-                    copied = text;
-                    return true;
-                }))
-            {
-                SettingsForm form = host.Form;
-                form.CopyRedirectUri();
-
-                Assert.Equal(SpotifyClient.RedirectUri, copied);
-                Assert.Equal("Redirect URI copied.", StatusText(form));
-                Assert.Equal(Theme.Muted, StatusColor(form));
-            }
-        }
-
-        [Fact]
-        public void CopyRedirectUri_WhenClipboardIsUnavailable_ShowsNonBlockingFailure()
-        {
-            using (var host = new SettingsHost(new UserSettings(), 96,
-                clipboardWriter: delegate { return false; }))
-            {
-                SettingsForm form = host.Form;
-                form.CopyRedirectUri();
-
-                Assert.Equal("Could not copy the Redirect URI.", StatusText(form));
-                Assert.Equal(Theme.Warning, StatusColor(form));
-                Assert.Contains("clipboard", StatusLabel(form).AccessibleDescription,
-                    StringComparison.OrdinalIgnoreCase);
-
-                // The copy message is temporary; the real connection status can replace it.
-                form.RefreshConnectionUi();
-                Assert.Equal("Not connected.", StatusText(form));
-            }
-        }
-
-        [Fact]
-        public void CopyRedirectUri_WhenClipboardThrows_ReportsFailureInsteadOfCrashing()
-        {
-            using (var host = new SettingsHost(new UserSettings(), 96,
-                clipboardWriter: delegate
-                {
-                    throw new InvalidOperationException("Clipboard is busy.");
-                }))
+            using (var host = new SettingsHost(96))
             {
                 SettingsForm form = host.Form;
 
-                form.CopyRedirectUri();
-
-                Assert.Equal("Could not copy the Redirect URI.", StatusText(form));
-                Assert.Equal(Theme.Warning, StatusColor(form));
+                Assert.True(ConnectButton(form).Enabled);
+                Assert.DoesNotContain(form.Controls.Cast<Control>(), control =>
+                    control.Text.Contains("Client ID", StringComparison.OrdinalIgnoreCase) ||
+                    control.Text.Contains("redirect URI", StringComparison.OrdinalIgnoreCase) ||
+                    control.Text == SpotifyClient.ClientId ||
+                    control.Text == SpotifyClient.RedirectUri);
+                Assert.DoesNotContain(form.Controls.OfType<Button>(), button => button.Text == "Copy");
             }
         }
 
@@ -1036,7 +948,7 @@ namespace NowPlaying.Tests
 
             public SettingsHost(UserSettings config, int simulatedDpi,
                 Func<DialogResult> saveFailurePrompt = null, SpotifyClient spotify = null,
-                Func<Task<bool>> connectAsync = null, Func<string, bool> clipboardWriter = null,
+                Func<Task<bool>> connectAsync = null,
                 bool startupEnabled = false, Action<int> onOpacityPreview = null,
                 Action<string> connectFailurePrompt = null)
             {
@@ -1053,7 +965,7 @@ namespace NowPlaying.Tests
                             PreviewCount++;
                             LastPreviewValue = value;
                         },
-                        simulatedDpi, saveFailurePrompt, connectAsync, clipboardWriter,
+                        simulatedDpi, saveFailurePrompt, connectAsync,
                         delegate { return _startupEnabled; },
                         delegate(bool enabled)
                         {

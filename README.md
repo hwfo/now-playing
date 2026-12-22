@@ -154,9 +154,9 @@ Connecting Spotify makes the app use the Web API by default for **all** now-play
 
 Open **Now Playing → Settings**, click **Connect Spotify**, and sign in with your own Spotify account in the browser. Approve the requested scopes. The app stores your refresh token encrypted with Windows DPAPI for your Windows user account.
 
-The application Client ID and `http://127.0.0.1:8765/callback` are embedded in `appsettings.json` and displayed read-only in Settings. You do not need to create your own Spotify developer app. If the shared app is in development mode, its owner must grant your Spotify account access. If your existing login used a different Client ID, choose **Reconnect Spotify** to authorize the shared app.
+The application Client ID and redirect URI are built in. You do not need to enter them or create your own Spotify developer app. If the shared app is in development mode, its owner must grant your Spotify account access. If your existing login used a different Client ID, choose **Reconnect Spotify** to authorize the shared app.
 
-The **Copy** button copies the redirect URI and reports success or failure in the status line. If the login window does not complete, the app ignores idle or unrelated requests on the callback port, times out after three minutes without changing anything, and shows a clear message.
+If the login window does not complete, the app ignores idle or unrelated requests on the callback port, times out after three minutes without changing anything, and shows a clear message.
 
 The app requests:
 
