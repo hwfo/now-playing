@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Threading.Tasks;
 using Xunit;
@@ -131,6 +132,22 @@ namespace NowPlaying.Tests
             TrackInfo restored = Track(coverUrl: ApiCover);
             Assert.True(await cache.TryEnrichAsync(restored));
             Assert.Equal(new byte[] { 4 }, restored.CoverBytes);
+        }
+
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(0, true)]
+        public async Task PruneAsync_RemovesOnlyEntriesOlderThanTheLifetime(int lifetimeDays, bool removed)
+        {
+            using var temp = new TempDirectory();
+            using (var cache = new MediaCache(temp.Path))
+            {
+                await cache.PutAsync(Track(year: 2001));
+                await cache.PruneAsync(TimeSpan.FromDays(lifetimeDays));
+            }
+
+            using var reopened = new MediaCache(temp.Path);
+            Assert.Equal(!removed, await reopened.TryEnrichAsync(Track()));
         }
 
         [Fact]

@@ -58,6 +58,7 @@ namespace NowPlaying.Presentation.Tray
         private AboutForm _aboutDialog;
         private readonly ShutdownGate _shutdownGate = new ShutdownGate();
         private DateTime _apiRetryUtc = DateTime.MinValue;
+        private DateTime? _idleSinceUtc;
         private DateTime _lastEventPollUtc = DateTime.MinValue;
         private bool _transportBusy;
         private bool _wasUsingApi;
@@ -181,6 +182,8 @@ namespace NowPlaying.Presentation.Tray
                 Log.Warning("Settings could not be loaded; running with in-memory defaults and suppressing first-run onboarding");
             }
             _cache = new MediaCache();
+            ObserveBackground(Task.Run(() => _cache.PruneAsync(RuntimeOptions.Defaults.Media.CacheLifetime)),
+                "pruning the media cache");
             _reader = new MediaSessionReader();
             _spotify = new SpotifyClient(_config, _cache);
             _wasUsingApi = UsingApi;
@@ -206,6 +209,7 @@ namespace NowPlaying.Presentation.Tray
             _form.PlaylistChosen += OnPlaylistChosen;
             UpdateLibraryState();
             _reader.Changed += OnReaderChanged;
+            ObserveBackground(_reader.StartWatchingAsync(), "watching the media session");
             _form.VisibilityChanged += OnFormVisibilityChanged;
 
             _defaultIcon = TrayIconFactory.CreateDefault();
@@ -432,7 +436,12 @@ namespace NowPlaying.Presentation.Tray
             double sinceLast = (DateTime.UtcNow - _lastEventPollUtc).TotalMilliseconds;
             if (PollPolicy.SkipsEventPoll(UsingApi, sinceLast)) return;
             _lastEventPollUtc = DateTime.UtcNow;
-            BeginInvoke(BeginPoll, "media session poll");
+            BeginInvoke(delegate
+            {
+                _idleSinceUtc = null;
+                ApplyPollInterval();
+                BeginPoll();
+            }, "media session poll");
         }
 
         private void OnTimerTick(object sender, EventArgs e)
@@ -517,7 +526,8 @@ namespace NowPlaying.Presentation.Tray
         private void ApplyPollInterval()
         {
             if (IsUiSuppressed || _timer == null || _form == null) return;
-            _timer.Interval = PollPolicy.IntervalMs(UsingApi, _form.Visible);
+            TimeSpan idleFor = _idleSinceUtc is { } since ? DateTime.UtcNow - since : TimeSpan.Zero;
+            _timer.Interval = PollPolicy.IntervalMs(UsingApi, _form.Visible, idleFor);
         }
 
         // The first run introduces the card. Later runs restore it when asked to or when it is
@@ -840,6 +850,8 @@ namespace NowPlaying.Presentation.Tray
                         string.IsNullOrEmpty(info.Source) ? "none" : info.Source, info.Title, info.Artist);
                 }
 
+                _idleSinceUtc = info.IsPlaying ? null : _idleSinceUtc ?? DateTime.UtcNow;
+                ApplyPollInterval();
                 _lastInfo = info;
                 _form.UpdateTrack(info);
                 UpdateLikeState(info);
@@ -1863,12 +1875,11 @@ namespace NowPlaying.Presentation.Tray
                 _playlists.Update(fetched);
                 // GetEditablePlaylistsAsync returns null instead of a truncated list, so a
                 // non-null result covers every editable playlist and pruning is safe here.
-                if (ShouldPruneMembershipFromPlaylists(fetched))
-                {
-                    _membership.Prune(PlaylistIds(fetched));
-                }
+                bool pruned = ShouldPruneMembershipFromPlaylists(fetched) &&
+                    _membership.Prune(PlaylistIds(fetched), persist: false);
                 if (_form.PlaylistMenu.Visible) ShowPlaylistMenuAndRefresh(fetched);
                 else UpdateMembershipState(_lastInfo);
+                if (pruned) await Task.Run(() => _membership.Save());
             }
             catch (Exception ex)
             {
@@ -2167,13 +2178,13 @@ namespace NowPlaying.Presentation.Tray
                 {
                     if (remove)
                     {
-                        _membership.RemoveTrack(playlist.Id, trackId, result.SnapshotId);
+                        _membership.RemoveTrack(playlist.Id, trackId, result.SnapshotId, persist: false);
                         Log.Information("Removed {Title} from the playlist {Playlist}",
                             info.Title, playlist.Name);
                     }
                     else
                     {
-                        _membership.AddTrack(playlist.Id, trackId, result.SnapshotId, recordingCode);
+                        _membership.AddTrack(playlist.Id, trackId, result.SnapshotId, recordingCode, persist: false);
                         Log.Information("Added {Title} to the playlist {Playlist}",
                             info.Title, playlist.Name);
                     }
@@ -2183,6 +2194,7 @@ namespace NowPlaying.Presentation.Tray
                     // list instead of trusting stale presentation state.
                     _playlists.UpdateSnapshot(playlist.Id, result.SnapshotId);
                     UpdateMembershipState(_lastInfo);
+                    await Task.Run(() => _membership.Save());
                 }
                 else
                 {
@@ -2255,10 +2267,11 @@ namespace NowPlaying.Presentation.Tray
                     return;
                 }
                 if (_membership.Update(playlist.Id, playlist.SnapshotId, read.TrackIds, generation,
-                        membershipEpoch, recordingCodes: read.RecordingCodes))
+                        membershipEpoch, recordingCodes: read.RecordingCodes, persist: false))
                 {
                     UpdateMembershipState(_lastInfo);
                     RefreshLikeStateNow(_lastInfo);
+                    await Task.Run(() => _membership.Save());
                 }
             }
             catch (Exception ex)

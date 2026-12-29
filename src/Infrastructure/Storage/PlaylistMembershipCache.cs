@@ -366,7 +366,8 @@ namespace NowPlaying.Infrastructure.Storage
         // list has been read again. The entry stays incomplete so a later read still fills it.
         // snapshotId is the snapshot_id returned by the add (or the playlist list's snapshot at
         // click time); an empty value means the snapshot is unknown and must be re-read.
-        public void AddTrack(string playlistId, string trackId, string snapshotId = null, string recordingCode = null)
+        public void AddTrack(string playlistId, string trackId, string snapshotId = null, string recordingCode = null,
+            bool persist = true)
         {
             if (string.IsNullOrEmpty(playlistId) || string.IsNullOrEmpty(trackId)) return;
 
@@ -391,13 +392,13 @@ namespace NowPlaying.Infrastructure.Storage
                 entry.Generation++;
             }
 
-            Save();
+            if (persist) Save();
         }
 
         // A track removed from the card is known to be gone even when the playlist has not been
         // read again. Completeness is invalidated so the next open confirms the new state
         // against a fresh read instead of trusting the old snapshot.
-        public void RemoveTrack(string playlistId, string trackId, string snapshotId = null)
+        public void RemoveTrack(string playlistId, string trackId, string snapshotId = null, bool persist = true)
         {
             if (string.IsNullOrEmpty(playlistId) || string.IsNullOrEmpty(trackId)) return;
 
@@ -427,7 +428,7 @@ namespace NowPlaying.Infrastructure.Storage
                 entry.Generation++;
             }
 
-            Save();
+            if (persist) Save();
         }
 
         private static void AddRelease(Dictionary<string, HashSet<string>> releases, string recordingCode, string trackId)
@@ -441,9 +442,9 @@ namespace NowPlaying.Infrastructure.Storage
             ids.Add(trackId);
         }
 
-        public void Prune(IEnumerable<string> playlistIds)
+        public bool Prune(IEnumerable<string> playlistIds, bool persist = true)
         {
-            if (playlistIds == null) return;
+            if (playlistIds == null) return false;
 
             var keep = new HashSet<string>(StringComparer.Ordinal);
             foreach (string id in playlistIds)
@@ -462,7 +463,8 @@ namespace NowPlaying.Infrastructure.Storage
                 }
             }
 
-            if (changed) Save();
+            if (changed && persist) Save();
+            return changed;
         }
 
         // Writes the current snapshot once. Safe to call from a background thread; a concurrent

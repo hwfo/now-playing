@@ -20,23 +20,30 @@ namespace NowPlaying.Infrastructure.Media
         // interval, and a successful read resets that warning category.
         private readonly LogThrottle _readWarnings = new LogThrottle();
 
+        private readonly object _subscriptionGate = new object();
+
         public event EventHandler Changed;
+
+        public async Task StartWatchingAsync()
+        {
+            try
+            {
+                await EnsureManagerAsync();
+                SubscribeToSpotify(out _);
+                _readWarnings.ResetCategory("watch");
+            }
+            catch (Exception ex)
+            {
+                _readWarnings.Warn("watch", "Could not watch the Windows media sessions", ex);
+            }
+        }
 
         public async Task<TrackInfo> ReadAsync()
         {
             try
             {
-                if (_manager == null)
-                {
-                    _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-                    if (_manager != null)
-                    {
-                        _manager.CurrentSessionChanged += OnCurrentSessionChanged;
-                    }
-                }
-
-                var session = FindSpotifySession(_manager);
-                EnsureSessionSubscription(session);
+                await EnsureManagerAsync();
+                var session = SubscribeToSpotify(out _);
                 if (session == null)
                 {
                     _readWarnings.ResetCategory("session");
@@ -191,16 +198,37 @@ namespace NowPlaying.Infrastructure.Media
 
         private async Task<GlobalSystemMediaTransportControlsSession> GetSpotifySessionAsync()
         {
-            if (_manager == null)
-            {
-                _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            }
+            await EnsureManagerAsync();
             return FindSpotifySession(_manager);
         }
 
-        private void EnsureSessionSubscription(GlobalSystemMediaTransportControlsSession session)
+        private async Task EnsureManagerAsync()
         {
-            if (ReferenceEquals(_subscribedSession, session)) return;
+            if (_manager != null) return;
+
+            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            lock (_subscriptionGate)
+            {
+                if (_manager != null || manager == null) return;
+                manager.CurrentSessionChanged += OnCurrentSessionChanged;
+                manager.SessionsChanged += OnSessionsChanged;
+                _manager = manager;
+            }
+        }
+
+        private GlobalSystemMediaTransportControlsSession SubscribeToSpotify(out bool changed)
+        {
+            lock (_subscriptionGate)
+            {
+                var session = FindSpotifySession(_manager);
+                changed = EnsureSessionSubscription(session);
+                return session;
+            }
+        }
+
+        private bool EnsureSessionSubscription(GlobalSystemMediaTransportControlsSession session)
+        {
+            if (ReferenceEquals(_subscribedSession, session)) return false;
 
             if (_subscribedSession != null)
             {
@@ -230,12 +258,22 @@ namespace NowPlaying.Infrastructure.Media
                     _readWarnings.Warn("subscribe", "Could not subscribe to Windows media session changes", ex);
                 }
             }
+            return true;
+        }
+
+        private void OnSessionsChanged(
+            GlobalSystemMediaTransportControlsSessionManager sender,
+            SessionsChangedEventArgs args)
+        {
+            SubscribeToSpotify(out bool changed);
+            if (changed) RaiseChanged();
         }
 
         private void OnCurrentSessionChanged(
             GlobalSystemMediaTransportControlsSessionManager sender,
             CurrentSessionChangedEventArgs args)
         {
+            SubscribeToSpotify(out _);
             RaiseChanged();
         }
 

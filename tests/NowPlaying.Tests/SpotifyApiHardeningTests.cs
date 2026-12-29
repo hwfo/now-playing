@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -226,6 +227,31 @@ namespace NowPlaying.Tests
             }
 
             Assert.Equal(2, handler.Requests.Count); // token + playback; the cover URL is never fetched
+        }
+
+        [Fact]
+        public async Task GetNowPlayingAsync_RetriesAFailedCoverOnlyAfterABackoff()
+        {
+            const string url = "https://i.scdn.co/image/flaky";
+            byte[] cover = { 1, 2, 3, 4 };
+            var clock = Clock();
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(TokenJson)
+                .EnqueueJson(PlaybackJsonWithCover(url))
+                .Enqueue(request => new HttpResponseMessage(HttpStatusCode.NotFound))
+                .EnqueueJson(PlaybackJsonWithCover(url))
+                .EnqueueJson(PlaybackJsonWithCover(url))
+                .Enqueue(request => Bytes(cover));
+            using var client = new SpotifyClient(ConnectedConfig(), null, handler, clock);
+
+            await client.GetNowPlayingAsync();
+            TrackInfo withinBackoff = await client.GetNowPlayingAsync();
+            clock.Advance(TimeSpan.FromSeconds(2));
+            TrackInfo afterBackoff = await client.GetNowPlayingAsync();
+
+            Assert.Null(withinBackoff.CoverBytes);
+            Assert.Equal(cover, afterBackoff.CoverBytes);
+            Assert.Equal(2, handler.Requests.Count(request => request.Url == url));
         }
 
         [Fact]

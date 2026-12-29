@@ -133,8 +133,7 @@ namespace NowPlaying.Infrastructure.Spotify
         private long _rateLimitEpoch;
         private DateTime _tokenBackoffUntilUtc = DateTime.MinValue;
         private int _tokenBackoffSeconds = InitialRateLimitBackoffSeconds;
-        private string _cachedCoverUrl;
-        private byte[] _cachedCoverBytes;
+        private ThumbnailCacheState _coverCache = new();
         private string _grantedScopes;
         // Once Spotify rejects the playlist-items fields filter, every later playlist scan uses
         // the unfiltered request instead of paying a 400 + retry per playlist.
@@ -445,8 +444,7 @@ namespace NowPlaying.Infrastructure.Spotify
             ClearRateLimits();
             _reconnectRequired = false;
             _reconnectReason = null;
-            _cachedCoverUrl = null;
-            _cachedCoverBytes = null;
+            _coverCache = new ThumbnailCacheState();
             _grantedScopes = string.Empty;
             OnConnectionChanged();
             return true;
@@ -1788,17 +1786,11 @@ namespace NowPlaying.Infrastructure.Spotify
 
         private async Task<byte[]> GetCoverAsync(string url)
         {
-            if (string.Equals(url, _cachedCoverUrl, StringComparison.Ordinal) && _cachedCoverBytes != null)
-            {
-                return _cachedCoverBytes;
-            }
+            ThumbnailCacheState coverCache = _coverCache;
+            if (!coverCache.ShouldReadThumbnail(url, true, UtcNow, out byte[] cached)) return cached;
 
             byte[] bytes = await TryDownloadAsync(url);
-            if (bytes != null && bytes.Length > 0)
-            {
-                _cachedCoverUrl = url;
-                _cachedCoverBytes = bytes;
-            }
+            coverCache.CompleteRead(url, bytes, UtcNow);
             return bytes;
         }
 

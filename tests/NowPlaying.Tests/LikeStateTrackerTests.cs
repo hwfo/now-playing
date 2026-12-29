@@ -57,7 +57,9 @@ namespace NowPlaying.Tests
         [Fact]
         public void InFlightCheck_IsNotDuplicatedByTheNextPoll()
         {
-            TrayAppContext.LikeStateTracker tracker = NewTracker();
+            var clock = new StubTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            var tracker = new TrayAppContext.LikeStateTracker(clock);
+            tracker.SetTarget(Target());
             LikeCheckTicket first = tracker.BeginCheck(false);
             Assert.NotNull(first);
 
@@ -65,10 +67,32 @@ namespace NowPlaying.Tests
             Assert.Equal(LikeCheckApply.Unknown, tracker.ApplyCheckResult(first, null));
             Assert.False(tracker.CheckInFlight);
 
-            // A failed/null check must not suppress the next check.
+            // A failed/null check must not suppress later checks.
+            clock.Advance(TimeSpan.FromSeconds(2));
             LikeCheckTicket second = tracker.BeginCheck(false);
             Assert.NotNull(second);
             Assert.NotEqual(first.Generation, second.Generation);
+        }
+
+        [Fact]
+        public void FailedChecks_BackOffUntilForcedOrTheTargetChanges()
+        {
+            var clock = new StubTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            var tracker = new TrayAppContext.LikeStateTracker(clock);
+            tracker.SetTarget(Target());
+            tracker.ApplyCheckResult(tracker.BeginCheck(false), null);
+            clock.Advance(TimeSpan.FromSeconds(2));
+            tracker.ApplyCheckResult(tracker.BeginCheck(false), null);
+
+            clock.Advance(TimeSpan.FromSeconds(3));
+            Assert.Null(tracker.BeginCheck(false));
+            clock.Advance(TimeSpan.FromSeconds(1));
+            tracker.ApplyCheckResult(tracker.BeginCheck(false), null);
+
+            Assert.Null(tracker.BeginCheck(false));
+            tracker.ApplyCheckResult(tracker.BeginCheck(true), null);
+            tracker.SetTarget(Target("api|Next", "track-2"));
+            Assert.NotNull(tracker.BeginCheck(false));
         }
 
         [Fact]
@@ -107,7 +131,9 @@ namespace NowPlaying.Tests
         [Fact]
         public void KnownSpotifyId_IsOnlyCachedAfterAKnownCheckOrAcceptedToggle()
         {
-            TrayAppContext.LikeStateTracker tracker = NewTracker();
+            var clock = new StubTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            var tracker = new TrayAppContext.LikeStateTracker(clock);
+            tracker.SetTarget(Target());
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
             LikeCheckTicket check = tracker.BeginCheck(false);
@@ -115,6 +141,7 @@ namespace NowPlaying.Tests
             Assert.Equal(LikeCheckApply.Unknown, tracker.ApplyCheckResult(check, null));
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
+            clock.Advance(TimeSpan.FromSeconds(2));
             LikeCheckTicket knownCheck = tracker.BeginCheck(false);
             Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(knownCheck, true));
             Assert.Equal("track-1", tracker.KnownSpotifyId);
@@ -135,7 +162,9 @@ namespace NowPlaying.Tests
         [Fact]
         public void ForcedRefreshWithNullResult_ClearsKnownStateAndAllowsRecheck()
         {
-            TrayAppContext.LikeStateTracker tracker = NewTracker();
+            var clock = new StubTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            var tracker = new TrayAppContext.LikeStateTracker(clock);
+            tracker.SetTarget(Target());
             LikeCheckTicket initial = tracker.BeginCheck(false);
             Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(initial, false));
             Assert.True(tracker.KnownSaved.HasValue && !tracker.KnownSaved.Value);
@@ -149,6 +178,7 @@ namespace NowPlaying.Tests
             Assert.Null(tracker.KnownSaved);
             Assert.Equal(string.Empty, tracker.KnownSpotifyId);
 
+            clock.Advance(TimeSpan.FromSeconds(2));
             LikeCheckTicket recheck = tracker.BeginCheck(false);
             Assert.NotNull(recheck);
             Assert.Equal(LikeCheckApply.Known, tracker.ApplyCheckResult(recheck, true));

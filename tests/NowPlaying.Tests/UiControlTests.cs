@@ -65,6 +65,20 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public void CoverView_SameKeyWithANewImageReplacesTheCover()
+        {
+            using var view = new CoverView();
+            var first = new Bitmap(2, 2);
+            var second = new Bitmap(3, 3);
+
+            view.SetCover("key", first);
+            view.SetCover("key", second);
+
+            Assert.Throws<ArgumentException>(() => first.Width);
+            Assert.Equal(3, second.Width);
+        }
+
+        [Fact]
         public void TextBlock_HasExpectedDefaults()
         {
             using (var block = new TextBlock())

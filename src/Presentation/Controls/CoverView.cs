@@ -32,17 +32,13 @@ namespace NowPlaying.Presentation.Controls
 
         public void SetCover(string key, Image image)
         {
-            if (string.Equals(_imageKey, key, StringComparison.Ordinal) && image == null) return;
-            if (string.Equals(_imageKey, key, StringComparison.Ordinal) && _image != null)
-            {
-                if (image != null) image.Dispose();
-                return;
-            }
+            if (string.Equals(_imageKey, key, StringComparison.Ordinal) &&
+                (image == null || ReferenceEquals(image, _image))) return;
 
             var old = _image;
             _image = image;
             _imageKey = key;
-            if (old != null) old.Dispose();
+            if (old != null && !ReferenceEquals(old, image)) old.Dispose();
             Invalidate();
         }
 

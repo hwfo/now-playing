@@ -128,6 +128,39 @@ namespace NowPlaying.Infrastructure.Storage
             }
         }
 
+        public async Task PruneAsync(TimeSpan maxAge)
+        {
+            if (_store == null || Volatile.Read(ref _disposed) != 0) return;
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (Volatile.Read(ref _disposed) != 0) return;
+                DateTimeOffset cutoff = DateTimeOffset.UtcNow - maxAge;
+                var keys = await _store.GetAllKeys().ToList().ToTask().ConfigureAwait(false);
+                var expired = new List<string>();
+                foreach (string key in keys)
+                {
+                    DateTimeOffset? created = await _store.GetCreatedAt(key).ToTask().ConfigureAwait(false);
+                    if (created <= cutoff) expired.Add(key);
+                }
+                if (expired.Count == 0) return;
+
+                await _store.Invalidate(expired).ToTask().ConfigureAwait(false);
+                await _store.Vacuum().ToTask().ConfigureAwait(false);
+                _hotKey = null;
+                _hotEntry = null;
+                Log.Information("Removed {Count} expired media cache entries", expired.Count);
+            }
+            catch (Exception ex)
+            {
+                SafeFailureLog.Write(Serilog.Events.LogEventLevel.Warning, "Pruning the media cache at " + _path, ex);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
         private async Task<(bool Success, Entry Entry)> ReadAsync(string key)
         {
             if (_hotKey == key) return (true, _hotEntry);

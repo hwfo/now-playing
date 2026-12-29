@@ -1,3 +1,4 @@
+using System;
 using NowPlaying.Properties;
 
 namespace NowPlaying.Application.Playback
@@ -10,13 +11,19 @@ namespace NowPlaying.Application.Playback
     {
         internal static int ApiVisibleIntervalMs => RuntimeOptions.Defaults.Playback.ApiVisibleIntervalMs;
         internal static int ApiHiddenIntervalMs => RuntimeOptions.Defaults.Playback.ApiHiddenIntervalMs;
+        internal static int ApiIdleIntervalMs => RuntimeOptions.Defaults.Playback.ApiIdleIntervalMs;
+        internal static TimeSpan ApiIdleAfter => RuntimeOptions.Defaults.Playback.ApiIdleAfter;
         internal static int LocalVisibleIntervalMs => RuntimeOptions.Defaults.Playback.LocalVisibleIntervalMs;
         internal static int LocalHiddenIntervalMs => RuntimeOptions.Defaults.Playback.LocalHiddenIntervalMs;
         internal static double ApiEventThrottleMs => RuntimeOptions.Defaults.Playback.ApiEventThrottleMs;
 
-        internal static int IntervalMs(bool useApi, bool cardVisible)
+        internal static int IntervalMs(bool useApi, bool cardVisible, TimeSpan idleFor = default)
         {
-            if (useApi) return cardVisible ? ApiVisibleIntervalMs : ApiHiddenIntervalMs;
+            if (useApi)
+            {
+                if (cardVisible) return ApiVisibleIntervalMs;
+                return idleFor >= ApiIdleAfter ? ApiIdleIntervalMs : ApiHiddenIntervalMs;
+            }
             return cardVisible ? LocalVisibleIntervalMs : LocalHiddenIntervalMs;
         }
 

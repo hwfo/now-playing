@@ -1,4 +1,5 @@
 using System;
+using NowPlaying.Application.Playback;
 using NowPlaying.Models;
 using NowPlaying.Properties;
 
@@ -28,6 +29,8 @@ namespace NowPlaying.Presentation.Tray
             private string _busyId = string.Empty;
             private bool _pendingRecheck;
             private long _activeCheckGeneration;
+            private int _failedChecks;
+            private DateTimeOffset _retryAfterUtc;
 
             public LikeStateTracker(TimeProvider clock = null)
             {
@@ -83,6 +86,7 @@ namespace NowPlaying.Presentation.Tray
                 _knownId = string.Empty;
                 _activeCheckGeneration = 0;
                 _pendingRecheck = _busy && Eligible;
+                ResetBackoff();
                 return true;
             }
 
@@ -95,6 +99,13 @@ namespace NowPlaying.Presentation.Tray
                 _knownId = string.Empty;
                 _activeCheckGeneration = 0;
                 _pendingRecheck = false;
+                ResetBackoff();
+            }
+
+            private void ResetBackoff()
+            {
+                _failedChecks = 0;
+                _retryAfterUtc = DateTimeOffset.MinValue;
             }
 
             // Starts a check only when one is needed. While a toggle is busy, checks are deferred
@@ -121,6 +132,7 @@ namespace NowPlaying.Presentation.Tray
                     if (_knownSaved.HasValue &&
                         (!refreshKnown || _clock.GetUtcNow() - _lastConfirmedUtc < RefreshInterval)) return null;
                     if (CheckInFlight) return null;
+                    if (_clock.GetUtcNow() < _retryAfterUtc) return null;
                 }
 
                 _pendingRecheck = false;
@@ -160,9 +172,13 @@ namespace NowPlaying.Presentation.Tray
                 {
                     _knownSaved = null;
                     _knownId = string.Empty;
+                    _failedChecks++;
+                    _retryAfterUtc = _clock.GetUtcNow() +
+                        LocalTrackResolvePolicy.RetryDelay(false, TimeSpan.Zero, _failedChecks);
                     return LikeCheckApply.Unknown;
                 }
 
+                ResetBackoff();
                 _knownSaved = saved;
                 _knownId = ticket.SpotifyId;
                 _lastConfirmedUtc = _clock.GetUtcNow();
@@ -183,6 +199,7 @@ namespace NowPlaying.Presentation.Tray
                 _busyKey = _key;
                 _busyId = _spotifyId;
                 _pendingRecheck = false;
+                ResetBackoff();
                 return new LikeToggleTicket(_generation, _key, _spotifyId, displayedState);
             }
 

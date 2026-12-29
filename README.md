@@ -16,9 +16,9 @@ The card shows the album cover, song title, artist, album, release year (when it
 - Lives in the Windows notification area (system tray); no browser tab or console window.
 - With the Spotify API as the source, everything comes from the Spotify Web API: metadata, covers, progress, and controls. This works with the **web player** and playback on your **phone**, not just the desktop app.
 - **Settings → Source & display** chooses between **Spotify API** (used while connected) and **Local session**. **Local session** stops Spotify playback polling but keeps the connected account for when you switch back. While connected, the card resolves each local song through the Web API while it plays so Liked Songs and playlist membership follow the exact release Spotify is playing; liking, adding and removing still work on demand.
-- While the API source is active, polls the Web API every 5 seconds while the card is visible and every 10 seconds while hidden, and honours Spotify’s `Retry-After` and rate-limit backoff (capped at one hour). In **Local session** mode it reads the Windows media session every second while the card is visible and every 5 seconds while hidden, in addition to immediate media-session events.
+- While the API source is active, polls the Web API every 5 seconds while the card is visible and every 10 seconds while hidden (every 30 seconds once nothing has played for 5 minutes), and honours Spotify’s `Retry-After` and rate-limit backoff (capped at one hour). In **Local session** mode it reads the Windows media session every second while the card is visible and every 5 seconds while hidden, in addition to immediate media-session events.
 - Disk cache for covers, title, artist, album and release year, keyed by track. Repeated tracks do not re-download covers or re-resolve metadata, including after a restart.
-- Windows media-session events trigger immediate updates for the desktop app. Spotify’s Web API has no push/webhook events, so phone and web-player changes are detected by the API poll.
+- Windows media-session events trigger immediate updates for the desktop app, whether it is opened before or after Now Playing, and end the slower idle polling. Spotify’s Web API has no push/webhook events, so phone and web-player changes are detected by the API poll.
 - If the API is rate-limited or temporarily unavailable, the card falls back to the local Windows media session and labels itself **`LOCAL`** instead of going blank. **`RATE LIMITED`** is shown only when there is no local session to fall back to.
 - Without a Spotify connection, or with **Local session** selected, it uses the local Windows media session (desktop app only).
 - Shows album art, song, artist, album, playback progress, and playback state.
@@ -189,7 +189,7 @@ Deezer lookup outcomes are cached in memory only: 12 hours for a hit, 15 minutes
 
 The [Akavache](https://github.com/reactiveui/Akavache) media cache uses a local SQLite database at `%LOCALAPPDATA%\NowPlaying\cache\media-cache.db` (or `%APPDATA%\NowPlaying\media-cache.db` as a fallback). It stores the title, artist, album, release year, cover URL and artwork per track, but no Spotify IDs or credentials.
 
-Entries persist across restarts, with no track limit, byte limit or automatic expiration. The database can grow over time, and tracks with the same cover can each store a copy. The cache avoids re-downloading covers and re-resolving year metadata; the Web API is still polled to detect track changes.
+Entries persist across restarts, with no track limit or byte limit. Entries not written for 90 days are removed at startup. Tracks with the same cover can each store a copy. The cache avoids re-downloading covers and re-resolving year metadata; the Web API is still polled to detect track changes.
 
 The database fills as tracks play. Old `index.json` and cover files are left untouched and not imported. The cover URL and high-resolution cover from the Spotify API are kept across switches to Local and back, so a local thumbnail does not replace them. The media cache is **not** account-scoped and is kept across Disconnect and reconnect.
 

@@ -43,6 +43,12 @@ namespace NowPlaying.Properties
             public int ApiHiddenIntervalMs { get; init; }
 
             [Range(1, 60_000)]
+            public int ApiIdleIntervalMs { get; init; }
+
+            [Range(typeof(TimeSpan), "00:00:01", "1.00:00:00")]
+            public TimeSpan ApiIdleAfter { get; init; }
+
+            [Range(1, 60_000)]
             public int LocalVisibleIntervalMs { get; init; }
 
             [Range(1, 60_000)]
@@ -98,6 +104,9 @@ namespace NowPlaying.Properties
 
             [Range(1, 256)]
             public int MaxTrackedThumbnailFailures { get; init; }
+
+            [Range(typeof(TimeSpan), "1.00:00:00", "3650.00:00:00")]
+            public TimeSpan CacheLifetime { get; init; }
         }
 
         internal sealed class ReleaseYearOptions

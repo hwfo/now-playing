@@ -1,3 +1,4 @@
+using System;
 using Xunit;
 using NowPlaying.Application.Playback;
 
@@ -14,6 +15,17 @@ namespace NowPlaying.Tests
             bool useApi, bool cardVisible, int expected)
         {
             Assert.Equal(expected, PollPolicy.IntervalMs(useApi, cardVisible));
+        }
+
+        [Theory]
+        [InlineData(true, false, 299, 10000)]
+        [InlineData(true, false, 300, 30000)]
+        [InlineData(true, true, 300, 5000)]
+        [InlineData(false, false, 300, 5000)]
+        public void IntervalMs_SlowsOnlyTheHiddenApiPollAfterFiveIdleMinutes(
+            bool useApi, bool cardVisible, int idleSeconds, int expected)
+        {
+            Assert.Equal(expected, PollPolicy.IntervalMs(useApi, cardVisible, TimeSpan.FromSeconds(idleSeconds)));
         }
 
         [Theory]
