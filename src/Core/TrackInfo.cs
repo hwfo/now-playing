@@ -14,6 +14,8 @@ namespace NowPlaying.Core
         public string SourceAppId { get; set; }
         public string Title { get; set; }
         public string Artist { get; set; }
+        public string AllArtists { get; set; }
+        public string DisplayArtist => string.IsNullOrWhiteSpace(AllArtists) ? Artist : AllArtists;
         public string Album { get; set; }
         public int? Year { get; set; }
         public string StatusMessage { get; set; }

@@ -898,6 +898,7 @@ namespace NowPlaying.Infrastructure.Spotify
                 // exact one for this playback, so it replaces a year cached for another release.
                 if (playing.Year.HasValue) card.Year = playing.Year;
                 card.RecordingCode = playing.RecordingCode;
+                card.AllArtists = playing.Artist;
                 return playing.SpotifyId;
             }
 

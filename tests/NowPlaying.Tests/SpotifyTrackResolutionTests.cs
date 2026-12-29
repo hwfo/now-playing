@@ -240,6 +240,25 @@ namespace NowPlaying.Tests
         }
 
         [Fact]
+        public async Task FindTrackIdAsync_LocalTrackShowsEveryArtistWithoutChangingItsIdentity()
+        {
+            var handler = new StubHttpMessageHandler()
+                .EnqueueJson(TokenJson)
+                .EnqueueJson(TrackPlaybackJson.Replace(
+                    "{\"name\":\"Artist\"}", "{\"name\":\"Artist\"},{\"name\":\"Guest\"}"));
+            TrackInfo card = LocalTrack();
+            string key = card.Key;
+
+            using (var client = new SpotifyClient(ConnectedConfig(), null, handler, Clock()))
+            {
+                Assert.Equal("track-123", await client.FindTrackIdAsync(card));
+            }
+
+            Assert.Equal("Artist, Guest", card.DisplayArtist);
+            Assert.Equal(key, card.Key);
+        }
+
+        [Fact]
         public async Task FindTrackIdAsync_LocalTrackDoesNotTrustAnIdUnconfirmedByCurrentPlayback()
         {
             var handler = new StubHttpMessageHandler().EnqueueJson(TokenJson).Enqueue(HttpStatusCode.NoContent);

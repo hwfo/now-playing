@@ -501,6 +501,39 @@ namespace NowPlaying.Tests
             }
         }
 
+        [Theory]
+        [InlineData("Lune", true)]
+        [InlineData("A considerably long title that needs both lines", false)]
+        public void UpdateTrack_WrapsALongArtistListWithoutOverlapping(string name, bool albumStays)
+        {
+            using (var form = Card())
+            {
+                TextBlock title = Block(form, 162, 16);
+                TextBlock artist = Block(form, 162, 70);
+                TextBlock album = Block(form, 162, 94);
+                Rectangle defaultArtist = artist.Bounds;
+                int defaultTitleHeight = title.Height;
+                TrackInfo info = PlayingTrack();
+                info.Title = name;
+                info.Artist = "Lorien Testard, Alice Duport-Percier";
+
+                form.UpdateTrack(info);
+
+                Assert.False(artist.SingleLine);
+                Assert.True(artist.Height > defaultArtist.Height);
+                Assert.True(title.Bottom <= artist.Top);
+                Assert.Equal(albumStays, artist.Bottom <= album.Top);
+                Assert.True(artist.Bottom <= Transport(form, TransportAction.PlayPause).Top);
+
+                info.Artist = "Skepta";
+                form.UpdateTrack(info);
+
+                Assert.True(artist.SingleLine);
+                Assert.Equal(defaultArtist, artist.Bounds);
+                Assert.Equal(defaultTitleHeight, title.Height);
+            }
+        }
+
         [Fact]
         public void UpdateTrack_ShowsTrackMetadataAndControls()
         {
