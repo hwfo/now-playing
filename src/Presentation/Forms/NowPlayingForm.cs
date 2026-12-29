@@ -724,7 +724,7 @@ namespace NowPlaying.Presentation.Forms
             else
             {
                 title = string.IsNullOrWhiteSpace(_info.Title) ? "Advertisement" : _info.Title;
-                artist = string.IsNullOrWhiteSpace(_info.Artist) ? "Unknown artist" : _info.Artist;
+                artist = string.IsNullOrWhiteSpace(_info.DisplayArtist) ? "Unknown artist" : _info.DisplayArtist;
                 album = FormatAlbum(_info);
                 status = (_info.IsPlaying ? "\u25CF  PLAYING" : "\u25CF  PAUSED") +
                          (_info.Source == "api" ? "  \u00B7  API" : "  \u00B7  LOCAL");
@@ -734,6 +734,7 @@ namespace NowPlaying.Presentation.Forms
             SetText(_artist, artist);
             SetText(_album, album);
             SetText(_status, status);
+            LayoutTrackText();
             _status.ForeColor = apiProblem
                 ? Theme.Warning
                 : (!_info.HasSession
@@ -789,6 +790,41 @@ namespace NowPlaying.Presentation.Forms
             if (_info == null || !_info.HasSession) return;
             _info.Year = year;
             SetText(_album, FormatAlbum(_info));
+            LayoutTrackText();
+        }
+
+        public void UpdateArtists(string allArtists)
+        {
+            if (_info == null || !_info.HasSession) return;
+            _info.AllArtists = allArtists;
+            if (string.IsNullOrWhiteSpace(_info.DisplayArtist)) return;
+            SetText(_artist, _info.DisplayArtist);
+            LayoutTrackText();
+        }
+
+        // A long artist list wraps to two lines: into the title's unused second line when the
+        // title is short, otherwise over the album line, which then moves to the tooltip.
+        private void LayoutTrackText()
+        {
+            bool wraps = !FitsOneLine(_artist);
+            bool usesTitleSpace = wraps && FitsOneLine(_title);
+            bool showAlbum = !wraps || usesTitleSpace;
+            int lineHeight = TextRenderer.MeasureText("Ag", _artist.Font, Size.Empty, TextFormatFlags.NoPadding).Height;
+
+            _title.Height = Theme.ScaleInt(PaintDpi, usesTitleSpace ? 30f : 52f);
+            _artist.SingleLine = !wraps;
+            _artist.Bounds = new Rectangle(_artist.Left, Theme.ScaleInt(PaintDpi, usesTitleSpace ? 48f : 70f),
+                _artist.Width, wraps ? lineHeight * 2 : Theme.ScaleInt(PaintDpi, 22f));
+            _artist.Invalidate();
+            _album.Visible = showAlbum;
+            SetToolTip(_artist, !wraps ? string.Empty
+                : showAlbum ? _artist.Text : _artist.Text + Environment.NewLine + _album.Text);
+        }
+
+        private static bool FitsOneLine(TextBlock block)
+        {
+            return TextRenderer.MeasureText(block.Text, block.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width <= block.Width;
         }
 
         private static string FormatAlbum(TrackInfo info)
@@ -927,6 +963,7 @@ namespace NowPlaying.Presentation.Forms
         protected override void OnDpiChanged(DpiChangedEventArgs e)
         {
             base.OnDpiChanged(e);
+            LayoutTrackText();
             PositionProgressLine();
             ApplyRegion();
         }

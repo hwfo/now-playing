@@ -94,6 +94,7 @@ namespace NowPlaying.Presentation.Tray
         private string _resolvedTrackKey;
         private string _resolvedTrackSource;
         private string _resolvedRecordingCode;
+        private string _resolvedArtists;
         private string _recordingLookupId;
         private Task<string> _recordingCodeLookup;
         private Task<string[]> _recordingLookup;
@@ -852,6 +853,7 @@ namespace NowPlaying.Presentation.Tray
 
                 _idleSinceUtc = info.IsPlaying ? null : _idleSinceUtc ?? DateTime.UtcNow;
                 ApplyPollInterval();
+                if (IsResolvedFor(info)) info.AllArtists = _resolvedArtists;
                 _lastInfo = info;
                 _form.UpdateTrack(info);
                 UpdateLikeState(info);
@@ -1026,7 +1028,8 @@ namespace NowPlaying.Presentation.Tray
             }
             else
             {
-                tooltip = info.Title + (string.IsNullOrEmpty(info.Artist) ? string.Empty : " \u2014 " + info.Artist);
+                tooltip = info.Title +
+                          (string.IsNullOrEmpty(info.DisplayArtist) ? string.Empty : " \u2014 " + info.DisplayArtist);
                 if (!string.IsNullOrEmpty(info.DeviceName))
                 {
                     tooltip += " \u00B7 " + info.DeviceName;
@@ -1331,6 +1334,10 @@ namespace NowPlaying.Presentation.Tray
             _resolvedTrackKey = info.Key;
             _resolvedTrackSource = info.Source;
             _resolvedRecordingCode = info.RecordingCode;
+            _resolvedArtists = info.AllArtists;
+            _lastInfo.AllArtists = info.AllArtists;
+            _form.UpdateArtists(info.AllArtists);
+            UpdateTray(_lastInfo);
             _resolveFailedKey = null;
             _resolveFailures = 0;
             _resolveRetryUtc = DateTime.MinValue;
@@ -2739,6 +2746,7 @@ namespace NowPlaying.Presentation.Tray
             _resolvedTrackKey = null;
             _resolvedTrackSource = null;
             _resolvedRecordingCode = null;
+            _resolvedArtists = null;
             _recordingLookupId = null;
             _recordingCodeLookup = null;
             _recordingLookup = null;
